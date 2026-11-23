@@ -2,6 +2,8 @@
 -- at most 5 options: EdgeTX up to 2.10 (e.g. some PA01) only keeps the first 5.
 -- Colours come first so they are never lost. The trail length is now fixed (TRAIL_N).
 local TRAIL_N = 24
+local TRACE = nil      -- TRACE view module (GPS track + crash finder), inserted by the build when enabled
+--@TRACE@
 local options = {
   { "Accent", COLOR, ACCENT_DEFAULT },   -- accent colour (date, headings, etc.)
   { "TrailCol", COLOR, TRAIL_DEFAULT },  -- stick trail colour
@@ -238,12 +240,23 @@ local function refresh(widget, event, touchState)
   if event ~= nil then z = { x = 0, y = 0, w = LCD_W, h = LCD_H } end
   sample(widget)
   if widget.gps == nil then gpsLoad(widget) end   -- last known GPS position from the SD card
+  if TRACE then TRACE.update(widget) end
   local o = widget.options
   ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT   -- chosen accent colour
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, o)
 
   local sepY, live, hadTel = drawTop(widget, z, o, blinkOff, g, lh)
+  local tr = TRACE and widget.tr
+  if tr and not tr.show then tr = nil end
+  if tr and event == nil then tr.qr = false end      -- the big QR only in widget full screen mode
+  if tr and tr.qr then
+    if event ~= nil and event ~= 0 and EVT_TOUCH_TAP and event == EVT_TOUCH_TAP then tr.qr = false; event = 0 end
+    if tr.qr then
+      TRACE.drawQr(widget, z, sepY + 8)
+      return
+    end
+  end
 
   -- ---------- bottom: flight mode, GPS, date/time or timers
   local bg = g
@@ -266,14 +279,19 @@ local function refresh(widget, event, touchState)
   -- right: date + time, or the timers
   if event ~= nil and event ~= 0 then
     if touchState and EVT_TOUCH_TAP and event == EVT_TOUCH_TAP then
-      if touchState.x and touchState.x > z.x + z.w * 0.6 and touchState.y and touchState.y > ly - 20 then clockTap(widget) end
+      if touchState.x and touchState.x > z.x + z.w * 0.6 and touchState.y and touchState.y > ly - 20 then clockTap(widget)
+      elseif tr and touchState.y and touchState.y < ly - 20 then tr.qr = true end   -- tap on the track: big QR
     elseif EVT_VIRTUAL_ENTER and event == EVT_VIRTUAL_ENTER then
       clockTap(widget)
     end
   end
   drawClock(widget, z, ly, vy, bg, bd)
 
-  -- ---------- middle: grid and trails
+  -- ---------- middle: TRACE view after a flight (until the next arm), otherwise grid and trails
+  if tr then
+    TRACE.draw(widget, z, sepY + 8, ly - 10, o.Grid == 1, blinkOff)
+    return
+  end
   local bandTop = sepY + 2 * g
   local bandBot = ly - 2 * g
   local half = math.min(math.floor((bandBot - bandTop) / 2), math.floor(z.w / 4) - g * 2)
@@ -291,6 +309,7 @@ end
 
 local function background(widget)
   sample(widget)
+  if TRACE then TRACE.update(widget) end
 end
 
 return { name = "SQTrails", options = options, create = create, update = update,

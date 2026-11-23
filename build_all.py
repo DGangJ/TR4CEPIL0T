@@ -75,6 +75,10 @@ def build_widgets(out, v):
     tb = open(os.path.join(SRC, "widgets", "trails_body.lua")).read()
     ib = open(os.path.join(SRC, "widgets", "inputs_body.lua")).read()
     sb = open(os.path.join(SRC, "widgets", "sim_body.lua")).read()
+    # TRACE view (GPS track + crash finder): only in variants with trace=True
+    trace = open(os.path.join(SRC, "widgets", "trace.lua")).read() if v.get("trace") else ""
+    assert "--@TRACE@\n" in tb, "TRACE placeholder not found in trails_body.lua"
+    tb = tb.replace("--@TRACE@\n", trace)
     a, b = "local ORANGE   = lcd.RGB(255, 28, 40)    -- main colour", "local AMBER    = lcd.RGB(255, 210, 0)    -- warning colour"
     assert a in c and b in c, "colour placeholders not found in common.lua"
     c = c.replace(a, "local ORANGE   = lcd.RGB(%d, %d, %d)    -- main colour (change it in Widget Settings > Accent)" % v["accent"])
