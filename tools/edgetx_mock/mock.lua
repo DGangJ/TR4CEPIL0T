@@ -37,6 +37,7 @@ local TEL = {
   RQly = 100, ["1RSS"] = -62, RxBt = 16.4, FM = S.fm or "ACRO", Sats = 9,
   GPS = { lat = 38.736946, lon = -9.142685 }, TPWR = 250, RSNR = 9, TQly = 100, Curr = 12.4, Capa = 356,
 }
+if S.tel then for k, v in pairs(S.tel) do TEL[k] = v end end   -- scenario overrides (e.g. low LQ)
 local function telLive() return S.live ~= false end
 
 function getFieldInfo(n)
@@ -107,6 +108,7 @@ for step = 0, 24 do
 end
 -- move each switch once through the middle when the iterator is missing (observation fallback)
 TICK = TICK + 3
+if S.tick then TICK = S.tick end     -- choose the blink phase (getTime() % 100 >= 60 = blink off)
 W.refresh(wd, S.fullscreen and 0 or nil)
 local f = assert(io.open(OUT_FILE, "w"))
 f:write(table.concat(OPS, "\n"))

@@ -17,8 +17,13 @@ ORANGE = (255, 84, 40)
 RED = (255, 28, 40)
 
 # EdgeTX theme colours (theme.yml). QM_BG / QM_FG need EdgeTX 2.12+.
+def _hex(rgb):
+    return (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
+
+
+# FOCUS follows the brand accent, so a future accent colour only needs ORANGE above to change
 THEME_ORANGE = dict(PRIMARY1=0xAAC8D2, PRIMARY2=0xFFFFFF, PRIMARY3=0x5A6E78, SECONDARY1=0x101417,
-                    SECONDARY2=0x1A2024, SECONDARY3=0x000000, FOCUS=0xFF5428, EDIT=0xFF1400,
+                    SECONDARY2=0x1A2024, SECONDARY3=0x000000, FOCUS=_hex(ORANGE), EDIT=0xFF1400,
                     ACTIVE=0x2C5560, WARNING=0xFF3232, DISABLED=0x3C464C, QM_BG=0x0A0D0F, QM_FG=0xAAC8D2)
 THEME_RED = dict(THEME_ORANGE, FOCUS=0xFF1C28, EDIT=0xA01420, WARNING=0xFFD200)
 

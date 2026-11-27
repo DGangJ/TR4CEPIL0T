@@ -83,6 +83,10 @@ def build_widgets(out, v):
     assert a in c and b in c, "colour placeholders not found in common.lua"
     c = c.replace(a, "local ORANGE   = lcd.RGB(%d, %d, %d)    -- main colour (change it in Widget Settings > Accent)" % v["accent"])
     c = c.replace(b, "local AMBER    = lcd.RGB(%d, %d, %d)    -- warning colour" % v["warn"])
+    # design generation (2 = audit revisions, tested on the personal TX15 first) and day.month date
+    assert "local DESIGN = 1\n" in c and "local DATE_DM = false\n" in c, "design placeholders not found in common.lua"
+    c = c.replace("local DESIGN = 1\n", "local DESIGN = %d\n" % v.get("design", 1))
+    c = c.replace("local DATE_DM = false\n", "local DATE_DM = %s\n" % ("true" if v.get("date_dm") else "false"))
     for body, name, folder, desc in (
             (tb, w["trails"], w["trails_dir"], "page 1: gimbal trails, telemetry top bar, flight mode, date and time"),
             (ib, w["inputs"], w["inputs_dir"], "page 2: sticks, pots, gyro, switches and extra telemetry"),

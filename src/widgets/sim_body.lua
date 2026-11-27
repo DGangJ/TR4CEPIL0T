@@ -172,12 +172,12 @@ local function refresh(widget, event, touchState)
     item(z.x + math.floor(z.w * P[1]), ty, lh, "RF", "OFF", tg, td, GREEN)
   end
   item(z.x + math.floor(z.w * P[2]), ty, lh, compact and "SESS" or "SESSION", mmss((now - widget.t0) / 100), tg, td, VALUE)
-  item(z.x + math.floor(z.w * P[3]), ty, lh, compact and "FLT" or "FLIGHTS", string.format("%d", widget.flights), tg, td, ORANGE)
+  item(z.x + math.floor(z.w * P[3]), ty, lh, compact and "FLT" or "FLIGHTS", string.format("%d", widget.flights), tg, td, (DESIGN >= 2) and VALUE or ORANGE)
 
   local pct, tv = txBattPct()
   if pct then
     local chg = charging(tv)
-    local col = (pct < 30 and not chg) and RED or VALUE
+    local col = txCol(pct, chg)
     local ptxt = string.format("%d", pct)
     item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "USB CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
          pct < 30 and not chg and blinkOff)
@@ -204,7 +204,8 @@ local function refresh(widget, event, touchState)
   local pcol = HEAD
   if widget.pack <= 3000 then pcol = AMBER end
   if widget.pack == 0 then pcol = RED end
-  if not (widget.pack == 0 and blinkOff) then dotText(pk, px, vy, bg, bd, pcol) end
+  if widget.pack == 0 then alarmText(pk, px, vy, bg, bd, blinkOff)
+  else dotText(pk, px, vy, bg, bd, pcol) end
 
   local right = z.x + z.w - 18
   local clk = clockText()

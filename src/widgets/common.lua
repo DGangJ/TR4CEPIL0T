@@ -1,3 +1,8 @@
+-- design generation: 1 = v1.1 look, 2 = audit revisions of 2026-11 (alarm blocks, readable stale values,
+-- ARMED tag, switch tracks). Set by build_all.py from the variant ("design" key); DATE_DM = day.month date.
+local DESIGN = 1
+local DATE_DM = false
+
 local function clamp(v, a, b) if v < a then return a elseif v > b then return b end return v end
 
 -- ---------------------------------------------------------------- colours
@@ -13,6 +18,8 @@ local HEAD     = lcd.RGB(210, 240, 245)
 local CENTER   = lcd.RGB(45, 55, 60)
 local GRID     = lcd.RGB(24, 30, 33)
 local SEP      = lcd.RGB(35, 42, 46)
+local STALE    = lcd.RGB(100, 114, 120)  -- design 2: last known values after telemetry loss (4.2:1 on black)
+local SWTRACK  = lcd.RGB(60, 72, 78)     -- design 2: inactive switch positions (2.2:1, visible track)
 
 -- default trail colour (cyan) and conversion of an EdgeTX colour to R, G, B
 local TRAIL_DEFAULT = lcd.RGB(130, 200, 210)
@@ -186,6 +193,7 @@ end
 local function dateText()
   local dt = getDateTime and getDateTime()
   if not dt then return "--.--" end
+  if DATE_DM then return string.format("%02d.%02d", dt.day, dt.mon) end
   return string.format("%02d.%02d", dt.mon, dt.day)
 end
 
@@ -222,6 +230,27 @@ local function battCol(cell)
   return VALUE
 end
 
+-- radio battery colour (design 2 adds an amber step before red)
+local function txCol(pct, chg)
+  if chg then return VALUE end
+  if pct < 30 then return RED end
+  if DESIGN >= 2 and pct < 40 then return AMBER end
+  return VALUE
+end
+
+-- critical value. Design 1: red dots, hidden while blinking. Design 2: always readable; a red block with
+-- black dots that blinks off to plain red dots, so an alarm differs from the orange accent by shape, not hue.
+local function alarmText(s, x, y, g, d, blinkOff)
+  if DESIGN < 2 then
+    if not blinkOff then dotText(s, x, y, g, d, RED) end
+    return
+  end
+  if blinkOff then dotText(s, x, y, g, d, RED); return end
+  local p = math.max(2, g - 1)
+  lcd.drawFilledRectangle(x - p, y - p, dotWidth(s, g) + 2 * p, 5 * g + 2 * p, RED)
+  dotText(s, x, y, g, g, BG)          -- solid strokes: black dots read badly on red at this size
+end
+
 -- label + dot value; right = right-align at x. blinkOff = do not draw the value
 local function item(x, y, lh, label, val, g, d, col, right, blinkOff)
   local w = dotWidth(val, g)
@@ -229,7 +258,8 @@ local function item(x, y, lh, label, val, g, d, col, right, blinkOff)
   local vx, lx = x, x
   if right then vx, lx = x - w, x - lw end
   lcd.drawText(lx, y, label, SMLSIZE + LABEL)
-  if not blinkOff then dotText(val, vx, y + lh + 3, g, d, col) end
+  if col == RED then alarmText(val, vx, y + lh + 3, g, d, blinkOff)
+  elseif not blinkOff then dotText(val, vx, y + lh + 3, g, d, col) end
 end
 
 -- ---------------------------------------------------------------- top bar (shared)
@@ -279,7 +309,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   -- LQ
   local v, col, alert
   if live then v, col = string.format("%d", math.floor(lq)), lqCol(lq)
-  elseif showMem then v, col = string.format("%d", math.floor(mem.lq or 0)), DIMVAL
+  elseif showMem then v, col = string.format("%d", math.floor(mem.lq or 0)), (DESIGN >= 2) and STALE or DIMVAL
   else v, col = "--", DIMVAL end
   alert = live and col == RED
   item(z.x + math.floor(z.w * P[1]), ty, lh, compact and "LQ" or "LQ %", v, tg, td, col, false, alert and blinkOff)
@@ -288,7 +318,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local r = live and rssi or (showMem and mem.rssi) or nil
   if type(r) == "number" and r ~= 0 then
     v = string.format("%d", math.floor(r))
-    col = live and rssiCol(r) or DIMVAL
+    col = live and rssiCol(r) or ((DESIGN >= 2) and STALE or DIMVAL)
   else v, col = "--", DIMVAL end
   alert = live and col == RED
   item(z.x + math.floor(z.w * P[2]), ty, lh, compact and "RSSI" or "RSSI DBM", v, tg, td, col, false, alert and blinkOff)
@@ -297,7 +327,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local b = live and bat or (showMem and mem.bat) or nil
   if type(b) == "number" and b > 0 then
     v = string.format("%.1fV", b)
-    col = DIMVAL
+    col = (DESIGN >= 2 and not live) and STALE or DIMVAL
     if live and mem.cells then col = battCol(b / mem.cells) end
   else v, col = "--", DIMVAL end
   alert = live and col == RED
@@ -308,7 +338,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local pct, tv = txBattPct()
   if pct then
     local chg = charging(tv)
-    col = (pct < 30 and not chg) and RED or VALUE
+    col = txCol(pct, chg)
     local ptxt = string.format("%d", pct)
     item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "USB CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
          pct < 30 and not chg and blinkOff)

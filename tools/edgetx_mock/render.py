@@ -14,7 +14,7 @@ def lua(v):
     if isinstance(v, (int, float)): return repr(v)
     if isinstance(v, str): return '"%s"' % v
     if isinstance(v, (list, tuple)): return "{" + ",".join(lua(x) for x in v) + "}"
-    if isinstance(v, dict): return "{" + ",".join("%s=%s" % (k, lua(x)) for k, x in v.items()) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[\"%s\"]=%s" % (k, lua(x)) for k, x in v.items()) + "}"
     raise TypeError(v)
 
 # radios: pots { name, label, value }, switches { name, positions, value }
