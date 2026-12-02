@@ -686,7 +686,8 @@ end
 local function drawPage(widget, z, top, bot, lh, full)
   local tr = widget.tr
   local now = getTime()
-  local rw = math.floor(z.w * 0.40)
+  local compact = z.w < 400                           -- 320x240: wider right column, short labels
+  local rw = math.floor(z.w * (compact and 0.46 or 0.40))
   local split = z.x + z.w - rw
   local x0, x1 = z.x + 12, split - 10
   local px0, pw = split + 12, rw - 20
@@ -748,21 +749,21 @@ local function drawPage(widget, z, top, bot, lh, full)
   end
   if lost then
     lcd.drawText(px0, y, "CRASH FINDER", SMLSIZE + RED); y = y + lh + 6
-    lcd.drawText(px0, y, "LAST FIX FROM HOME", SMLSIZE + LABEL); y = y + lh + 5
+    lcd.drawText(px0, y, compact and "FROM HOME" or "LAST FIX FROM HOME", SMLSIZE + LABEL); y = y + lh + 5
     local t = v.d .. " " .. v.dir
     local big = cp
     if dotWidth(t, big) + 34 > pw then big = big - 1 end
     dotText(t, px0, y, big, big - 1, ORANGE)
     arrow(px0 + dotWidth(t, big) + 18, y + math.floor(5 * big / 2), v.deg, 11, ORANGE)
     y = y + 6 * big + 7
-    lcd.drawText(px0, y, string.format("%.6f  %.6f", v.lat, v.lon), SMLSIZE + ORANGE); y = y + lh + 8
+    lcd.drawText(px0, y, string.format(compact and "%.5f %.5f" or "%.6f  %.6f", v.lat, v.lon), SMLSIZE + ORANGE); y = y + lh + 8
   else
     local c2 = px0 + math.floor(pw / 2) + 4
     local cs = cp - 1
     local r = v.rows
     field(r[1][1], r[1][2], px0, y, cs, r[1][3], lh)
     y = field(r[2][1], r[2][2], c2, y, cs, r[2][3], lh)
-    field("MAX HOME", r[3][2], px0, y, cs, r[3][3], lh)
+    field(compact and "MAX" or "MAX HOME", r[3][2], px0, y, cs, r[3][3], lh)
     y = field(r[4][1], r[4][2], c2, y, cs, r[4][3], lh) + 2
   end
   -- QR code of the last position, as big as the space allows

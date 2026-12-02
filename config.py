@@ -6,7 +6,7 @@ The other variants are kept for reference and can still be built by name.
 To add a variant, copy one entry and adjust it; build_all.py does the rest.
 """
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ETHOS_VERSION = "0.9.0"   # FrSky Ethos pack (beta until tested on an X18RS)
 KOFI_URL = "https://ko-fi.com/tr4cepil0t"
 REPO_URL = "https://github.com/DGangJ/TR4CEPIL0T"   # shown in the pack README.txt and Lua headers
@@ -32,7 +32,9 @@ VARIANTS = {
     "TR4CEPIL0T_TX15": dict(
         screen=(480, 320),
         widgets=dict(trails="TPTrails", inputs="TPInputs", trails_dir="TPTRAIL", inputs_dir="TPINPUT",
-                     sim="TPSim", sim_dir="TPSIM"),   # TPSim: page for a "Sim Mode" model
+                     sim="TPSim", sim_dir="TPSIM",    # TPSim: page for a "Sim Mode" model
+                     trace="TPTrace", trace_dir="TPTRACE"),   # TPTrace: GPS track + crash finder (v1.2)
+        trace=True, design=2,                               # design 2 = 2026-11 audit revisions (v1.2)
         brand="TR4CEPIL0T",
         accent=ORANGE, warn=(255, 176, 0),                 # widget accent + warning colours
         splash_accent=ORANGE, splash_brand=None,            # None = "EDGETX FPV COPILOT" subtitle
@@ -95,7 +97,8 @@ for (gw, gh), radios in GLOBAL_RADIOS.items():
     VARIANTS["TR4CEPIL0T_EdgeTX_%dx%d" % (gw, gh)] = dict(
         screen=(gw, gh), global_pack=True, radios=radios,
         widgets=dict(trails="TPTrails", inputs="TPInputs", trails_dir="TPTRAIL", inputs_dir="TPINPUT",
-                     sim="TPSim", sim_dir="TPSIM"),
+                     sim="TPSim", sim_dir="TPSIM", trace="TPTrace", trace_dir="TPTRACE"),
+        trace=True, design=2,
         brand="TR4CEPIL0T",
         accent=ORANGE, warn=(255, 176, 0),
         splash_accent=ORANGE, splash_brand=None,

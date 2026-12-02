@@ -16,7 +16,7 @@ local function setup(widget, options)
   widget.n = n
   local r, g, b = rgbOf(options.TrailCol or TRAIL_DEFAULT)
   widget.shades = makeShades(n, r, g, b)
-  widget.headCol = headOf(r, g, b)
+  widget.headCol = HEAD                 -- the stick dot stays ice white; only the trail takes the colour
   widget.hx, widget.hy = {}, {}
   widget.head, widget.count, widget.last = 0, 0, 0
   widget.mem = widget.mem or {}

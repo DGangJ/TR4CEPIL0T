@@ -24,14 +24,20 @@ local SWTRACK  = lcd.RGB(60, 72, 78)     -- design 2: inactive switch positions 
 -- default trail colour (cyan) and conversion of an EdgeTX colour to R, G, B
 local TRAIL_DEFAULT = lcd.RGB(130, 200, 210)
 -- EdgeTX stores colours as RGB565 in the upper half of the value (bits 17-32)
+-- r, g, b of a COLOR widget option. EdgeTX versions pass it in different forms: RGB565 in the high 16 bits
+-- (lcd.RGB style flags) or plain RGB888 (0xRRGGBB, EdgeTX 2.11 colour picker). Each reading is checked by
+-- encoding it again with lcd.RGB; when neither matches, a value whose high half is small is read as RGB888.
 local function rgbOf(c)
   if type(c) ~= "number" then return 130, 200, 210 end
+  local r8, g8, b8 = math.floor(c / 65536) % 256, math.floor(c / 256) % 256, c % 256
   local v = math.floor(c / 65536) % 65536
-  if v == 0 and c > 0 and c < 65536 then v = c end    -- safety: value already in RGB565
-  local r = math.floor(v / 2048) % 32
-  local g = math.floor(v / 32) % 64
-  local b = v % 32
-  return math.floor(r * 255 / 31 + 0.5), math.floor(g * 255 / 63 + 0.5), math.floor(b * 255 / 31 + 0.5)
+  local r5 = math.floor(math.floor(v / 2048) % 32 * 255 / 31 + 0.5)
+  local g6 = math.floor(math.floor(v / 32) % 64 * 255 / 63 + 0.5)
+  local b5 = math.floor(v % 32 * 255 / 31 + 0.5)
+  if v ~= 0 and lcd.RGB(r5, g6, b5) == c then return r5, g6, b5 end
+  if lcd.RGB(r8, g8, b8) == c then return r8, g8, b8 end
+  if c < 16777216 or v < 256 then return r8, g8, b8 end
+  return r5, g6, b5
 end
 
 -- trail shades, from newest (1) to oldest (n), based on colour r, g, b
@@ -44,11 +50,6 @@ local function makeShades(n, r, g, b)
     t[i] = lcd.RGB(math.floor(14 + (r - 14) * k), math.floor(16 + (g - 16) * k), math.floor(18 + (b - 18) * k))
   end
   return t
-end
-
--- current position colour: the trail colour lightened towards white
-local function headOf(r, g, b)
-  return lcd.RGB(math.floor(r + (255 - r) * 0.55), math.floor(g + (255 - g) * 0.55), math.floor(b + (255 - b) * 0.55))
 end
 
 -- ---------------------------------------------------------------- 3x5 dot-matrix font
