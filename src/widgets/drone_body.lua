@@ -32,11 +32,17 @@ local function ease(cur, target) return cur + (target - cur) * DR_EASE end
 
 -- dot on the grid (pitch g); a line of dots from a to b
 local fr = lcd.drawFilledRectangle
-local function dots(ax, ay, bx, by, col, g, d)
-  local n = math.max(1, math.floor(math.max(math.abs(bx - ax), math.abs(by - ay)) / g + 0.5))
-  local sx, sy = (bx - ax) / n, (by - ay) / n
-  for i = 0, n do
-    fr(math.floor((ax + sx * i) / g + 0.5) * g - 1, math.floor((ay + sy * i) / g + 0.5) * g - 1, d, d, col)
+local floor = math.floor
+local function dots(ax, ay, bx, by, col, g, d, gap)
+  local ig = 1 / g                                  -- work in grid units: one floor per axis per dot
+  ax, ay, bx, by = ax * ig + 0.5, ay * ig + 0.5, bx * ig + 0.5, by * ig + 0.5
+  local dx, dy = bx - ax, by - ay
+  local n = floor(math.max(math.abs(dx), math.abs(dy)) / (gap or 1) + 0.5)
+  if n < 1 then n = 1 end
+  local sx, sy = dx / n, dy / n
+  for _ = 0, n do
+    fr(floor(ax) * g - 1, floor(ay) * g - 1, d, d, col)
+    ax, ay = ax + sx, ay + sy
   end
 end
 
@@ -62,20 +68,43 @@ local function drawDrone(widget, cx, cy, size, g)
     local w = math.floor(sw * math.sqrt(1 - (j / 3) ^ 2))
     lcd.drawLine(cx - w, sy + j * 3, cx + w, sy + j * 3, DOTTED, GRID)
   end
-  -- body and arms
-  local bx0, by0 = proj(0, 0, 0)
+  -- local axes at the centre (linear: enough for the small body parts)
+  local c0x, c0y = proj(0, 0, 0)
+  local exx, exy = proj(1, 0, 0)
+  local eyx, eyy = proj(0, 1, 0)
+  local ezx, ezy = proj(0, 0, 1)
+  exx, exy, eyx, eyy, ezx, ezy = exx - c0x, exy - c0y, eyx - c0x, eyy - c0y, ezx - c0x, ezy - c0y
+  local function at(x, y, z) return c0x + exx * x + eyx * y + ezx * z, c0y + exy * x + eyy * y + ezy * z end
+  local function dot(x, y, col) fr(math.floor(x / g + 0.5) * g - 1, math.floor(y / g + 0.5) * g - 1, d, d, col) end
+  -- arms: 3 rows of dots (centre bright and solid, sides dimmer and spaced), tips projected with perspective
   for _, t in ipairs(TIPS) do
     local tx, ty = proj(t[1], t[2], 0)
-    dots(bx0, by0, tx, ty, HEAD, g, d)
+    local ox, oy3 = at(-t[2] * 0.07, t[1] * 0.07, 0)       -- perpendicular half width
+    ox, oy3 = ox - c0x, oy3 - c0y
+    dots(c0x + ox, c0y + oy3, tx + ox, ty + oy3, VALUE, g, d, 2)
+    dots(c0x - ox, c0y - oy3, tx - ox, ty - oy3, VALUE, g, d, 2)
+    dots(c0x, c0y, tx, ty, HEAD, g, d)
   end
-  local px, py = proj(BODY[4][1], BODY[4][2], 0.08)
+  -- body: filled plate with a bright outline
+  for y = -0.36, 0.37, 0.18 do
+    for x = -0.16, 0.17, 0.16 do local px, py = at(x, y, 0.06); dot(px, py, CENTER) end
+  end
+  local px, py = at(BODY[4][1], BODY[4][2], 0.06)
   for i = 1, 4 do
-    local x, y = proj(BODY[i][1], BODY[i][2], 0.08)
+    local x, y = at(BODY[i][1], BODY[i][2], 0.06)
     dots(px, py, x, y, HEAD, g, d)
     px, py = x, y
   end
-  local nx, ny = proj(0, 0.62, 0.08)              -- camera / nose
-  fr(math.floor(nx / g + 0.5) * g - 1, math.floor(ny / g + 0.5) * g - 1, d, d, ORANGE)
+  -- battery strapped on top: a raised box (top outline + vertical edges)
+  local bat = { { 0.2, 0.3 }, { -0.2, 0.3 }, { -0.2, -0.46 }, { 0.2, -0.46 } }
+  px, py = at(bat[4][1], bat[4][2], 0.34)
+  for i = 1, 4 do
+    local x, y = at(bat[i][1], bat[i][2], 0.34)
+    local lx, ly = at(bat[i][1], bat[i][2], 0.1)
+    dots(lx, ly, x, y, DIMVAL, g, d)
+    dots(px, py, x, y, VALUE, g, d)
+    px, py = x, y
+  end
   -- rotors: ring of dots + spinning prop (front pair in the accent colour). Each ring is projected from
   -- its centre and two axes (3 projections instead of 16)
   local spin = widget.spin
@@ -89,6 +118,8 @@ local function drawDrone(widget, cx, cy, size, g)
       fr(math.floor((ox + ux * RC[k] + vx * RS[k]) / g + 0.5) * g - 1,
          math.floor((oy2 + uy * RC[k] + vy * RS[k]) / g + 0.5) * g - 1, d, d, col)
     end
+    local mx, my = floor(ox / g + 0.5) * g - 1, floor(oy2 / g + 0.5) * g - 1   -- motor bell: 2 x 2 dots
+    fr(mx, my, d, d, HEAD); fr(mx + g, my, d, d, HEAD); fr(mx, my + g, d, d, HEAD); fr(mx + g, my + g, d, d, HEAD)
     local a = spin * ((i % 2 == 0) and 1 or -1) + i
     local ca, sa = math.cos(a) * 0.6, math.sin(a) * 0.6
     local qx, qy = ux * ca + vx * sa, uy * ca + vy * sa
@@ -136,10 +167,10 @@ local function refresh(widget, event, touchState)
     x = x + cw
   end
   lcd.drawText(x, by, "THR", SMLSIZE + LABEL)
-  dotText(string.format("%d", math.floor((thr + 1) * 50 + 0.5)), x, by + lh + 4, cp, cp - 1, HEAD)
+  lcd.drawText(x, by + lh + 4, string.format("%d%%", math.floor((thr + 1) * 50 + 0.5)), MIDSIZE + HEAD)
   -- centre: the quad
   local top, bot = sepY + 6, by - 8
-  local size = math.floor(math.min(z.w * 0.17, (bot - top) * 0.3))
+  local size = math.floor(math.min(z.w * 0.2, (bot - top) * 0.36))
   drawDrone(widget, z.x + math.floor(z.w / 2), top + math.floor((bot - top) * 0.52), size, math.max(3, g - 2))
 end
 
