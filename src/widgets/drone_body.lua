@@ -1,10 +1,14 @@
 -- ---------------------------------------------------------------- DRONE page: pixel quad that follows the sticks
--- A small 3D quad (body, 4 arms, 4 rotors, spinning props) seen from behind and above, drawn on a dot grid.
--- Roll / pitch / yaw follow the aileron / elevator / rudder sticks (yaw returns to centre with the stick),
--- throttle lifts the quad over its shadow and spins the props faster. Angles are smoothed so the quad
--- reacts like a model, not like a needle. No images: every frame is a few dozen projected points.
-local DR_ROLL, DR_PITCH, DR_YAW = 40, 35, 55     -- degrees at full stick
-local DR_EASE = 0.35                              -- smoothing per frame (1 = no smoothing)
+-- A small 3D quad (plate, arms, battery, motors, spinning props) seen from behind and above, drawn on a dot grid.
+-- Acro style: roll / pitch / yaw sticks set rotation rates, so the quad can flip, roll and spin freely.
+-- With the sticks centred for a moment it levels out and turns back to face forward.
+-- Throttle lifts the quad over its shadow and spins the props faster. No images: every frame is a few
+-- dozen projected points.
+local DR_RATE_RP, DR_RATE_Y = 420, 300           -- degrees per second at full stick (roll and pitch, yaw)
+local DR_DEAD = 0.04                              -- stick dead band around the centre
+local DR_HOLD = 60                                -- 10 ms ticks with centred sticks before levelling out
+local DR_LEVEL = 0.12                             -- levelling speed per frame
+local DR_EASE = 0.35                              -- throttle smoothing per frame (1 = no smoothing)
 local DR_CAM = math.rad(28)                       -- camera elevation (seen from behind and above)
 
 local options = {
@@ -29,9 +33,12 @@ local TIPS = { { ARM, ARM }, { -ARM, ARM }, { -ARM, -ARM }, { ARM, -ARM } }   --
 local BODY = { { 0.28, 0.42 }, { -0.28, 0.42 }, { -0.28, -0.42 }, { 0.28, -0.42 } }
 
 local function ease(cur, target) return cur + (target - cur) * DR_EASE end
+local function wrap(a) a = a % 360; if a > 180 then a = a - 360 end; return a end
 
 -- dot on the grid (pitch g); a line of dots from a to b
-local fr = lcd.drawFilledRectangle
+local fr0 = lcd.drawFilledRectangle
+local CT, CB = 0, 999                             -- vertical clip: the quad never covers the top bar or readouts
+local function fr(x, y, w, h, c) if y >= CT and y <= CB then fr0(x, y, w, h, c) end end
 local floor = math.floor
 local function dots(ax, ay, bx, by, col, g, d, gap)
   local ig = 1 / g                                  -- work in grid units: one floor per axis per dot
@@ -41,12 +48,14 @@ local function dots(ax, ay, bx, by, col, g, d, gap)
   if n < 1 then n = 1 end
   local sx, sy = dx / n, dy / n
   for _ = 0, n do
-    fr(floor(ax) * g - 1, floor(ay) * g - 1, d, d, col)
+    local y = floor(ay) * g - 1
+    if y >= CT and y <= CB then fr0(floor(ax) * g - 1, y, d, d, col) end
     ax, ay = ax + sx, ay + sy
   end
 end
 
-local function drawDrone(widget, cx, cy, size, g)
+local function drawDrone(widget, cx, cy, size, g, top, bot)
+  CT, CB = top, bot - g
   local r, p, yw = math.rad(widget.r), math.rad(widget.p), math.rad(widget.y)
   local cr, sr, cp, sp, cyw, syw = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(yw), math.sin(yw)
   local ce, se = math.cos(DR_CAM), math.sin(DR_CAM)
@@ -114,17 +123,19 @@ local function drawDrone(widget, cx, cy, size, g)
     local ux, uy = proj(t[1] + ROT, t[2], 0.1)
     local vx, vy = proj(t[1], t[2] + ROT, 0.1)
     ux, uy, vx, vy = ux - ox, uy - oy2, vx - ox, vy - oy2
+    local ry = math.abs(uy) + math.abs(vy) + g      -- ring fully inside the band: no per dot clip test
+    local f = (oy2 - ry >= CT and oy2 + ry <= CB) and fr0 or fr
     for k = 1, 16 do
-      fr(math.floor((ox + ux * RC[k] + vx * RS[k]) / g + 0.5) * g - 1,
-         math.floor((oy2 + uy * RC[k] + vy * RS[k]) / g + 0.5) * g - 1, d, d, col)
+      f(floor((ox + ux * RC[k] + vx * RS[k]) / g + 0.5) * g - 1,
+         floor((oy2 + uy * RC[k] + vy * RS[k]) / g + 0.5) * g - 1, d, d, col)
     end
     local mx, my = floor(ox / g + 0.5) * g - 1, floor(oy2 / g + 0.5) * g - 1   -- motor bell: 2 x 2 dots
-    fr(mx, my, d, d, HEAD); fr(mx + g, my, d, d, HEAD); fr(mx, my + g, d, d, HEAD); fr(mx + g, my + g, d, d, HEAD)
+    f(mx, my, d, d, HEAD); f(mx + g, my, d, d, HEAD); f(mx, my + g, d, d, HEAD); f(mx + g, my + g, d, d, HEAD)
     local a = spin * ((i % 2 == 0) and 1 or -1) + i
     local ca, sa = math.cos(a) * 0.6, math.sin(a) * 0.6
     local qx, qy = ux * ca + vx * sa, uy * ca + vy * sa
-    fr(math.floor((ox + qx) / g + 0.5) * g - 1, math.floor((oy2 + qy) / g + 0.5) * g - 1, d, d, DIMVAL)
-    fr(math.floor((ox - qx) / g + 0.5) * g - 1, math.floor((oy2 - qy) / g + 0.5) * g - 1, d, d, DIMVAL)
+    f(floor((ox + qx) / g + 0.5) * g - 1, floor((oy2 + qy) / g + 0.5) * g - 1, d, d, DIMVAL)
+    f(floor((ox - qx) / g + 0.5) * g - 1, floor((oy2 - qy) / g + 0.5) * g - 1, d, d, DIMVAL)
   end
 end
 
@@ -147,9 +158,22 @@ local function refresh(widget, event, touchState)
   local g, d, lh, blinkOff = frameSetup(z, o)
   local sepY = drawTop(widget, z, o, blinkOff, g, lh)
   local ail, ele, rud, thr = stick("ail"), stick("ele"), stick("rud"), stick("thr")
-  widget.r = ease(widget.r, ail * DR_ROLL)
-  widget.p = ease(widget.p, ele * DR_PITCH)
-  widget.y = ease(widget.y, rud * DR_YAW)
+  local now = getTime()
+  local dt = math.min(0.1, math.max(0, (now - (widget.last or now)) / 100))
+  widget.last = now
+  -- acro rates with a soft centre (finer control near the middle of the stick)
+  local function rate(v) return (math.abs(v) < DR_DEAD) and 0 or v * (0.35 + 0.65 * v * v) end
+  widget.r = wrap(widget.r + rate(ail) * DR_RATE_RP * dt)
+  widget.p = wrap(widget.p - rate(ele) * DR_RATE_RP * dt)  -- stick forward: nose down
+  widget.y = wrap(widget.y + rate(rud) * DR_RATE_Y * dt)
+  if math.abs(ail) < DR_DEAD and math.abs(ele) < DR_DEAD and math.abs(rud) < DR_DEAD then
+    widget.idle = (widget.idle or 0) + dt * 100
+    if widget.idle > DR_HOLD then                        -- sticks centred: level out and face forward
+      widget.r, widget.p, widget.y = widget.r * (1 - DR_LEVEL), widget.p * (1 - DR_LEVEL), widget.y * (1 - DR_LEVEL)
+    end
+  else
+    widget.idle = 0
+  end
   widget.t = ease(widget.t, thr)
   widget.spin = widget.spin + 0.35 + (thr + 1) * 0.6
   -- bottom: gimbals and angles
@@ -171,7 +195,7 @@ local function refresh(widget, event, touchState)
   -- centre: the quad
   local top, bot = sepY + 6, by - 8
   local size = math.floor(math.min(z.w * 0.2, (bot - top) * 0.36))
-  drawDrone(widget, z.x + math.floor(z.w / 2), top + math.floor((bot - top) * 0.52), size, math.max(3, g - 2))
+  drawDrone(widget, z.x + math.floor(z.w / 2), top + math.floor((bot - top) * 0.52), size, math.max(3, g - 1), top, bot)
 end
 
 return { name = "SQDrone", options = options, create = create, update = update, refresh = refresh }
