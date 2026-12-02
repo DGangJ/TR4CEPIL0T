@@ -257,6 +257,7 @@ local function refresh(widget, event, touchState)
     if event ~= nil and event ~= 0 and EVT_TOUCH_TAP and event == EVT_TOUCH_TAP then tr.qr = false; event = 0 end
     if tr.qr then
       TRACE.drawQr(widget, z, sepY + 8)
+      TRACE.work(widget)
       return
     end
   end
@@ -298,6 +299,7 @@ local function refresh(widget, event, touchState)
   -- ---------- middle: TRACE view after a flight (until the next arm), otherwise grid and trails
   if tr then
     TRACE.draw(widget, z, sepY + 8, ly - 10, o.Grid == 1, blinkOff)
+    TRACE.work(widget)
     return
   end
   local bandTop = sepY + 2 * g
@@ -313,11 +315,12 @@ local function refresh(widget, event, touchState)
   local td, hd = g - 1, g + 4          -- bigger dots: ~5 px on the trail, ~10 px at the current position
   drawTrail(widget, 1, c1, cy, R, g, td, hd)
   drawTrail(widget, 2, c2, cy, R, g, td, hd)
+  if TRACE then TRACE.work(widget) end
 end
 
 local function background(widget)
   sample(widget)
-  if TRACE then TRACE.update(widget) end
+  if TRACE then TRACE.update(widget, true) end
 end
 
 return { name = "SQTrails", options = options, create = create, update = update,

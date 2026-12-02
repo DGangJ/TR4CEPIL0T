@@ -92,18 +92,45 @@ for ch, rows in pairs(RAW) do
 end
 local SPACE = GLYPH[" "]
 
+-- width in pixels of a dot-matrix string (remembered per string and pitch; the cache is reset when it grows)
+local WIDTHS, NWIDTHS = {}, 0
 local function dotWidth(s, g)
-  local w = 0
+  local key = s .. "|" .. g
+  local w = WIDTHS[key]
+  if w then return w end
+  w = 0
   for i = 1, #s do w = w + ((GLYPH[string.sub(s, i, i)] or SPACE).w + 1) * g end
-  return math.max(0, w - g)
+  w = math.max(0, w - g)
+  if NWIDTHS > 200 then WIDTHS, NWIDTHS = {}, 0 end
+  WIDTHS[key], NWIDTHS = w, NWIDTHS + 1
+  return w
 end
 
+-- glyph dot offsets already multiplied by the pitch, cached per pitch: fewer Lua instructions per dot
+-- (at most SCALE_NEW new glyphs per refresh, so the first frames do not cost more than the others)
+local SCALED = {}
+local SCALE_NEW = 6
 local function dotText(s, x, y, g, d, col)
+  local sc = SCALED[g]
+  if not sc then sc = {}; SCALED[g] = sc end
+  local fr = lcd.drawFilledRectangle
   local cx = x
   for i = 1, #s do
-    local c = GLYPH[string.sub(s, i, i)] or SPACE
-    local p = c.pts
-    for k = 1, #p, 2 do lcd.drawFilledRectangle(cx + p[k] * g, y + p[k + 1] * g, d, d, col) end
+    local ch = string.sub(s, i, i)
+    local c = GLYPH[ch] or SPACE
+    local p = sc[ch]
+    if not p and SCALE_NEW > 0 then
+      SCALE_NEW = SCALE_NEW - 1
+      p = {}
+      for k = 1, #c.pts do p[k] = c.pts[k] * g end
+      sc[ch] = p
+    end
+    if p then
+      for k = 1, #p, 2 do fr(cx + p[k], y + p[k + 1], d, d, col) end
+    else
+      local q = c.pts
+      for k = 1, #q, 2 do fr(cx + q[k] * g, y + q[k + 1] * g, d, d, col) end
+    end
     cx = cx + (c.w + 1) * g
   end
 end
@@ -357,6 +384,7 @@ end
 
 -- per-frame values: grid, dot, small font height and alert blinking
 local function frameSetup(z, o)
+  SCALE_NEW = 6
   -- dot pitch from the screen size: 480x320 -> 6, 480x272 -> 5, 320x240 -> 5, 800x480 -> 8 (capped)
   local g = math.min(8, math.max(3, math.floor(math.min(z.w, z.h) / 48)))
   local d = math.max(2, g - 2)

@@ -4,11 +4,19 @@
 -- (distance / bearing from home and a QR code that opens the last position in Google Maps).
 -- The track is saved to the SD card (<widget folder>/track.txt) so a crash track survives a radio restart.
 -- Written for EdgeTX Lua 5.2: no bitwise operators, no integer division.
+--
+-- CPU budget: EdgeTX stops a widget ("CPU limit") when one refresh() runs too many Lua instructions.
+-- Everything heavy (saving / loading the track, projecting it on the map, encoding the QR code) is split
+-- into small jobs that run a few at a time on each refresh() / background() call (trWork), and drawing
+-- only walks precomputed arrays.
 local TRACK_FILE = "/WIDGETS/SQTRAIL/track.txt"
 local TR_MAX = 300          -- points kept; when full, every second point is dropped and the interval doubles
+local TR_DRAW = 80          -- at most this many path dots drawn per frame
 local TR_EVERY = 100        -- 10 ms ticks between points (1 s)
 local TR_MIN_M = 10         -- minimum movement between points (metres)
 local TR_RESUME = 3000      -- telemetry back within 30 s while still armed: same flight
+local TR_BUDGET = 5         -- work units per refresh() (1 unit ~ 100 Lua instructions); drawing comes on top
+local TR_BUDGET_BG = 30     -- work units per background() call (widget not on screen: nothing to draw)
 local MAPS_URL = "https://maps.google.com/?q="
 
 local function trGeo(lat1, lon1, lat2, lon2)
@@ -30,8 +38,31 @@ local function trMetres(m)
   return string.format("%dM", math.floor(m + 0.5))
 end
 
+-- ---------------------------------------------------------------- jobs (work split over several calls)
+local function trJob(tr, fn)
+  tr.jobs = tr.jobs or {}
+  tr.jobs[#tr.jobs + 1] = { fn = fn }
+end
+
+-- EdgeTX getUsage(): share (%) of this call's instruction limit already used. When it exists, jobs run
+-- after the frame is drawn and only while the call stays well under the limit.
+-- One step uses at most TR_STEP units (~1-2.5k instructions). The first step runs while usage < 80 %,
+-- more steps while usage < 60 %.
+local TR_USAGE, TR_USAGE1, TR_STEP = 60, 80, 8
+local function trWork(tr, units)
+  local jobs = tr.jobs
+  local gu = getUsage
+  local first = true
+  while jobs and jobs[1] and units > 0 and not (gu and gu() >= (first and TR_USAGE1 or TR_USAGE)) do
+    first = false
+    local done, used = jobs[1].fn(tr, jobs[1], math.min(units, TR_STEP))
+    units = units - math.max(1, used or 1)
+    if done then table.remove(jobs, 1) end
+  end
+end
+
 -- ---------------------------------------------------------------- QR code (version 3, ECC L, byte mode, mask 0)
-local function bxor(a, b)
+local function slowXor(a, b)
   local r, p = 0, 1
   while a > 0 or b > 0 do
     local x, y = a % 2, b % 2
@@ -40,180 +71,352 @@ local function bxor(a, b)
   end
   return r
 end
+local bxor = (bit32 and bit32.bxor) or slowXor
+local FASTX = (bit32 and bit32.bxor) and true or false
 
 local QR_N, QR_DATA, QR_EC = 29, 55, 15
-local function qrEncode(text)
-  if #text > QR_DATA - 2 then return nil end
-  -- data bits: mode 0100, 8-bit length, bytes, terminator, padding
-  local bits = {}
-  local function put(v, n)
-    for i = n - 1, 0, -1 do bits[#bits + 1] = math.floor(v / 2 ^ i) % 2 end
-  end
-  put(4, 4); put(#text, 8)
-  for i = 1, #text do put(string.byte(text, i), 8) end
-  for _ = 1, math.min(4, QR_DATA * 8 - #bits) do bits[#bits + 1] = 0 end
-  while #bits % 8 ~= 0 do bits[#bits + 1] = 0 end
-  local data = {}
-  for i = 1, #bits, 8 do
-    local v = 0
-    for j = 0, 7 do v = v * 2 + bits[i + j] end
-    data[#data + 1] = v
-  end
-  local pad = 236
-  while #data < QR_DATA do data[#data + 1] = pad; pad = (pad == 236) and 17 or 236 end
-  -- Reed-Solomon error correction over GF(256), polynomial 0x11D
-  local exp, log = {}, {}
-  local x = 1
-  for i = 0, 254 do
-    exp[i] = x; log[x] = i
-    x = x * 2
-    if x >= 256 then x = bxor(x, 285) end
-  end
-  local function mul(a, b)
-    if a == 0 or b == 0 then return 0 end
-    return exp[(log[a] + log[b]) % 255]
-  end
-  local div = {}
-  for i = 1, QR_EC do div[i] = 0 end
-  div[QR_EC] = 1
-  local root = 1
-  for _ = 1, QR_EC do
-    for j = 1, QR_EC do
-      div[j] = mul(div[j], root)
-      if j < QR_EC then div[j] = bxor(div[j], div[j + 1]) end
-    end
-    root = mul(root, 2)
-  end
-  local ec = {}
-  for i = 1, QR_EC do ec[i] = 0 end
-  for _, b in ipairs(data) do
-    local f = bxor(b, ec[1])
-    for i = 1, QR_EC - 1 do ec[i] = ec[i + 1] end
-    ec[QR_EC] = 0
-    for i = 1, QR_EC do ec[i] = bxor(ec[i], mul(div[i], f)) end
-  end
-  for i = 1, QR_EC do data[#data + 1] = ec[i] end
-  -- matrix: m[y][x] = 1 dark / 0 light, fn[y][x] = function module
-  local N = QR_N
-  local m, fn = {}, {}
-  for y = 0, N - 1 do m[y], fn[y] = {}, {} end
-  local function set(xx, yy, v) m[yy][xx] = v and 1 or 0; fn[yy][xx] = true end
-  for i = 0, N - 1 do set(6, i, i % 2 == 0); set(i, 6, i % 2 == 0) end
-  local function finder(cx, cy)
-    for dy = -4, 4 do
-      for dx = -4, 4 do
-        local xx, yy = cx + dx, cy + dy
-        if xx >= 0 and xx < N and yy >= 0 and yy < N then
-          local d = math.max(math.abs(dx), math.abs(dy))
-          set(xx, yy, d ~= 2 and d ~= 4)
-        end
-      end
-    end
-  end
-  finder(3, 3); finder(N - 4, 3); finder(3, N - 4)
-  for dy = -2, 2 do
-    for dx = -2, 2 do set(22 + dx, 22 + dy, math.max(math.abs(dx), math.abs(dy)) ~= 1) end
-  end
-  local fmt = 30660                                  -- format bits for ECC L, mask 0
-  local function fb(i) return math.floor(fmt / 2 ^ i) % 2 == 1 end
-  for i = 0, 5 do set(8, i, fb(i)) end
-  set(8, 7, fb(6)); set(8, 8, fb(7)); set(7, 8, fb(8))
-  for i = 9, 14 do set(14 - i, 8, fb(i)) end
-  for i = 0, 7 do set(N - 1 - i, 8, fb(i)) end
-  for i = 8, 14 do set(8, N - 15 + i, fb(i)) end
-  set(8, N - 8, true)
-  -- codewords in the zigzag order, then mask 0 ((x + y) even -> invert)
-  local total, i = #data * 8, 0
-  local right = N - 1
-  while right >= 1 do
-    if right == 6 then right = 5 end
-    local up = math.floor((right + 1) / 2) % 2 == 0
-    for vert = 0, N - 1 do
-      for j = 0, 1 do
-        local xx = right - j
-        local yy = up and (N - 1 - vert) or vert
-        if not fn[yy][xx] then
-          local v = 0
-          if i < total then
-            local byte = data[math.floor(i / 8) + 1]
-            v = math.floor(byte / 2 ^ (7 - i % 8)) % 2
-            i = i + 1
-          end
-          if (xx + yy) % 2 == 0 then v = 1 - v end
-          m[yy][xx] = v
-        end
-      end
-    end
-    right = right - 2
-  end
-  return m
-end
+local GF = nil                                          -- shared GF(256) tables { exp, log, div }
 
-local QR_LIGHT = lcd.RGB(230, 240, 242)
-local function drawQr(q, x, y, px)
+-- one QR job, in phases: data bytes, GF tables, error correction, fixed patterns, data modules, draw runs
+local function qrJob(tr, j, units)
+  local used = 0
+  if not j.phase or j.phase == 1 then                  -- data bits, a few characters per step
+    local text = j.text
+    if not j.phase then j.phase, j.bits, j.ci = 1, {}, 1 end
+    local bits = j.bits
+    local function put(v, n)
+      for i = n - 1, 0, -1 do bits[#bits + 1] = math.floor(v / 2 ^ i) % 2 end
+    end
+    if j.ci == 1 then put(4, 4); put(#text, 8) end
+    while j.ci <= #text and used < units do
+      put(string.byte(text, j.ci), 8)
+      j.ci = j.ci + 1
+      used = used + 1
+    end
+    if j.ci <= #text then return false, used end
+    if used > 0 then return false, units end            -- packing below gets a call of its own
+    for _ = 1, math.min(4, QR_DATA * 8 - #bits) do bits[#bits + 1] = 0 end
+    while #bits % 8 ~= 0 do bits[#bits + 1] = 0 end
+    local data = {}
+    for i = 1, #bits, 8 do
+      local v = 0
+      for k = 0, 7 do v = v * 2 + bits[i + k] end
+      data[#data + 1] = v
+    end
+    local pad = 236
+    while #data < QR_DATA do data[#data + 1] = pad; pad = (pad == 236) and 17 or 236 end
+    j.data, j.phase, j.bits = data, (GF and GF.div) and 3 or 2, nil
+    return false, units
+  end
+  if j.phase == 2 then                                  -- GF(256) exp/log tables, then the generator
+    GF = GF or { exp = {}, log = {}, x = 1, i = 0 }
+    while GF.i <= 254 and used < units do
+      GF.exp[GF.i] = GF.x; GF.log[GF.x] = GF.i
+      GF.x = GF.x * 2
+      if GF.x >= 256 then GF.x = bxor(GF.x, 285) end
+      GF.i = GF.i + 1
+      used = used + (FASTX and 0.25 or 1)
+    end
+    if GF.i <= 254 then return false, used end
+    local exp, log = GF.exp, GF.log
+    if not GF.mul then
+      GF.mul = function(a, b)
+        if a == 0 or b == 0 then return 0 end
+        return exp[(log[a] + log[b]) % 255]
+      end
+      GF.g = {}
+      for i = 1, QR_EC do GF.g[i] = 0 end
+      GF.g[QR_EC], GF.root, GF.gi = 1, 1, 1
+    end
+    local mul, g = GF.mul, GF.g
+    while GF.gi <= QR_EC and used < units do             -- generator polynomial, one factor per step
+      for k = 1, QR_EC do
+        g[k] = mul(g[k], GF.root)
+        if k < QR_EC then g[k] = bxor(g[k], g[k + 1]) end
+      end
+      GF.root = mul(GF.root, 2)
+      GF.gi = GF.gi + 1
+      used = used + (FASTX and 3 or 15)
+    end
+    if GF.gi <= QR_EC then return false, used end
+    GF.div = g
+    j.phase = 3
+    return false, used
+  end
+  if j.phase == 3 then                                  -- Reed-Solomon remainder, a few data bytes per call
+    if not j.ec then j.ec, j.di = {}, 1; for i = 1, QR_EC do j.ec[i] = 0 end end
+    local ec, div, mul = j.ec, GF.div, GF.mul
+    while j.di <= QR_DATA and used < units do
+      local f = bxor(j.data[j.di], ec[1])
+      for i = 1, QR_EC - 1 do ec[i] = ec[i + 1] end
+      ec[QR_EC] = 0
+      for i = 1, QR_EC do ec[i] = bxor(ec[i], mul(div[i], f)) end
+      j.di = j.di + 1
+      used = used + (FASTX and 4 or 18)
+    end
+    if j.di <= QR_DATA then return false, used end
+    for i = 1, QR_EC do j.data[#j.data + 1] = ec[i] end
+    j.phase = 4
+    return false, used
+  end
   local N = QR_N
-  lcd.drawFilledRectangle(x - 2 * px, y - 2 * px, (N + 4) * px, (N + 4) * px, QR_LIGHT)   -- quiet zone
-  for yy = 0, N - 1 do
-    local row = q[yy]
-    local xx = 0
-    while xx < N do                                  -- horizontal runs: fewer draw calls
+  local function set(xx, yy, v) j.m[yy][xx] = v and 1 or 0; j.fm[yy][xx] = true end
+  if j.phase == 4 then                                  -- fixed patterns, part 1: timing and finders
+    j.m, j.fm = {}, {}
+    for y = 0, N - 1 do j.m[y], j.fm[y] = {}, {} end
+    for i = 0, N - 1 do set(6, i, i % 2 == 0); set(i, 6, i % 2 == 0) end
+    j.phase, j.fi = 4.2, 1
+    return false, units
+  end
+  if j.phase == 4.2 then                                -- one finder pattern per call
+    local function finder(cx, cy)
+      for dy = -4, 4 do
+        for dx = -4, 4 do
+          local xx, yy = cx + dx, cy + dy
+          if xx >= 0 and xx < N and yy >= 0 and yy < N then
+            local d = math.max(math.abs(dx), math.abs(dy))
+            set(xx, yy, d ~= 2 and d ~= 4)
+          end
+        end
+      end
+    end
+    local c = ({ { 3, 3 }, { N - 4, 3 }, { 3, N - 4 } })[j.fi]
+    finder(c[1], c[2])
+    j.fi = j.fi + 1
+    if j.fi <= 3 then return false, units end
+    j.phase = 4.5
+    return false, units
+  end
+  if j.phase == 4.5 then                                -- part 2: alignment pattern and format bits
+    for dy = -2, 2 do
+      for dx = -2, 2 do set(22 + dx, 22 + dy, math.max(math.abs(dx), math.abs(dy)) ~= 1) end
+    end
+    local fmt = 30660                                   -- format bits for ECC L, mask 0
+    local function fb(i) return math.floor(fmt / 2 ^ i) % 2 == 1 end
+    for i = 0, 5 do set(8, i, fb(i)) end
+    set(8, 7, fb(6)); set(8, 8, fb(7)); set(7, 8, fb(8))
+    for i = 9, 14 do set(14 - i, 8, fb(i)) end
+    for i = 0, 7 do set(N - 1 - i, 8, fb(i)) end
+    for i = 8, 14 do set(8, N - 15 + i, fb(i)) end
+    set(8, N - 8, true)
+    j.phase, j.right, j.bit = 5, N - 1, 0
+    return false, units
+  end
+  if j.phase == 5 then                                  -- data modules in the zigzag order + mask 0
+    local m, fn, data = j.m, j.fm, j.data
+    local total = #data * 8
+    while j.right >= 1 and used < units do
+      if j.right == 6 then j.right = 5 end
+      local right = j.right
+      local up = math.floor((right + 1) / 2) % 2 == 0
+      local v0 = j.vert or 0
+      local v1 = math.min(N - 1, v0 + 9)                -- 10 rows of this column pair per step
+      for vert = v0, v1 do
+        local yy = up and (N - 1 - vert) or vert
+        for k = 0, 1 do
+          local xx = right - k
+          if not fn[yy][xx] then
+            local v = 0
+            local i = j.bit
+            if i < total then
+              v = math.floor(data[math.floor(i / 8) + 1] / 2 ^ (7 - i % 8)) % 2
+              j.bit = i + 1
+            end
+            if (xx + yy) % 2 == 0 then v = 1 - v end
+            m[yy][xx] = v
+          end
+        end
+      end
+      used = used + 8
+      if v1 < N - 1 then j.vert = v1 + 1
+      else j.vert = nil; j.right = j.right - 2 end
+    end
+    if j.right >= 1 then return false, used end
+    j.phase, j.row, j.runs = 6, 0, {}
+    return false, used
+  end
+  -- phase 6: dark runs per row (x, y, length), so drawing is a single loop
+  local m, runs = j.m, j.runs
+  while j.row < N and used < units do
+    local row, xx = m[j.row], 0
+    while xx < N do
       if row[xx] == 1 then
         local s = xx
         while xx < N and row[xx] == 1 do xx = xx + 1 end
-        lcd.drawFilledRectangle(x + s * px, y + yy * px, (xx - s) * px, px, BG)
+        runs[#runs + 1] = s; runs[#runs + 1] = j.row; runs[#runs + 1] = xx - s
       else
         xx = xx + 1
       end
     end
+    j.row = j.row + 1
+    used = used + 3
+  end
+  if j.row < N then return false, used end
+  tr.qrRuns = runs
+  return true, used
+end
+
+local QR_LIGHT = lcd.RGB(230, 240, 242)
+local function drawQr(runs, x, y, px)
+  lcd.drawFilledRectangle(x - 2 * px, y - 2 * px, (QR_N + 4) * px, (QR_N + 4) * px, QR_LIGHT)   -- quiet zone
+  for k = 1, #runs, 3 do
+    lcd.drawFilledRectangle(x + runs[k] * px, y + runs[k + 1] * px, runs[k + 2] * px, px, BG)
   end
 end
 
--- ---------------------------------------------------------------- recording
+local function trUrl(lat, lon)
+  local u = MAPS_URL .. string.format("%.6f,%.6f", lat, lon)
+  if #u > QR_DATA - 2 then u = MAPS_URL .. string.format("%.5f,%.5f", lat, lon) end
+  return u
+end
+
+-- ---------------------------------------------------------------- map projection (job)
+local SCALES = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000 }
+local function projectJob(tr, j, units)
+  if not tr.box then return false, units end           -- map area known after the first frame
+  local used = 0
+  local h = tr.home
+  if not j.ex then
+    j.ex, j.ny, j.i = { 0 }, { 0 }, 1
+    j.minx, j.maxx, j.miny, j.maxy = 0, 0, 0, 0
+  end
+  while j.i <= tr.n and used < units do                 -- metres east / north of home
+    local _, dx, dy = trGeo(h[1], h[2], tr.lat[j.i], tr.lon[j.i])
+    j.ex[j.i + 1], j.ny[j.i + 1] = dx, dy
+    if dx < j.minx then j.minx = dx elseif dx > j.maxx then j.maxx = dx end
+    if dy < j.miny then j.miny = dy elseif dy > j.maxy then j.maxy = dy end
+    j.i = j.i + 1
+    used = used + 0.5
+  end
+  if j.i <= tr.n then return false, used end
+  if not j.px then
+    local x0, y0, x1, y1 = tr.box[1], tr.box[2], tr.box[3], tr.box[4]
+    local span = math.max(j.maxx - j.minx, j.maxy - j.miny, 30) * 1.15
+    j.sc = math.min((x1 - x0 - 30) / span, (y1 - y0 - 34) / span)
+    j.cx, j.cy = (j.minx + j.maxx) / 2, (j.miny + j.maxy) / 2
+    j.mx, j.my = (x0 + x1) / 2, (y0 + y1) / 2
+    j.px, j.py, j.k = {}, {}, 1
+  end
+  local n = #j.ex
+  while j.k <= n and used < units do                    -- screen positions
+    j.px[j.k] = math.floor(j.mx + (j.ex[j.k] - j.cx) * j.sc + 0.5)
+    j.py[j.k] = math.floor(j.my - (j.ny[j.k] - j.cy) * j.sc + 0.5)
+    j.k = j.k + 1
+    used = used + 0.25
+  end
+  if j.k <= n then return false, used end
+  -- drawing list: at most TR_DRAW dots, colour fading from home to the last fix (a few dots per step)
+  if not j.dots then
+    j.shade = {}
+    for k = 1, 8 do
+      local t = (k / 8) ^ 1.6
+      j.shade[k] = lcd.RGB(math.floor(25 + 105 * t), math.floor(25 + 175 * t), math.floor(25 + 185 * t))
+    end
+    j.dots, j.di, j.step = {}, 2, math.max(1, math.ceil((n - 1) / TR_DRAW))
+    return false, used + 3
+  end
+  local dots = j.dots
+  while j.di <= n and used < units do
+    local i = j.di
+    dots[#dots + 1] = j.px[i] - 1; dots[#dots + 1] = j.py[i] - 1
+    dots[#dots + 1] = j.shade[math.max(1, math.ceil((i - 1) / (n - 1) * 8))]
+    j.di = i + j.step
+    used = used + 0.25
+  end
+  if j.di <= n then return false, used end
+  if used > 2 then return false, units end              -- summary values below get a call of their own
+  local scale = SCALES[1]
+  for _, s in ipairs(SCALES) do if s * j.sc <= (tr.box[3] - tr.box[1]) * 0.3 then scale = s end end
+  -- summary values and the last fix relative to home (computed once)
+  local d, dx, dy = trGeo(h[1], h[2], tr.lat[tr.n], tr.lon[tr.n])
+  local deg, dir = trBearing(dx, dy)
+  local secs = math.floor(tr.secs or 0)
+  tr.view = { dots = dots, hx = j.px[1], hy = j.py[1], lx = j.px[n], ly = j.py[n],
+              sw = math.floor(scale * j.sc + 0.5), slabel = trMetres(scale),
+              d = trMetres(d), dir = dir, deg = deg, lat = tr.lat[tr.n], lon = tr.lon[tr.n],
+              rows = { { "FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), HEAD },
+                       { "DISTANCE", trMetres(tr.dist), VALUE },
+                       { "MAX FROM HOME", trMetres(tr.maxd), VALUE },
+                       { "LANDED", trMetres(d) .. " " .. dir, VALUE } } }
+  return true, used + 20
+end
+
+-- ---------------------------------------------------------------- saving / loading (jobs)
 local function trNew()
   return { lat = {}, lon = {}, n = 0, every = TR_EVERY, t = -TR_EVERY, dist = 0, maxd = 0 }
 end
 
-local function trSave(tr)
-  local ok, f = pcall(io.open, TRACK_FILE, "w")
-  if not ok or not f then return end
-  io.write(f, string.format("T,%s,%d,%d,%d,%.6f,%.6f\n", tr.show or "summary", math.floor(tr.secs or 0),
-    math.floor(tr.dist), math.floor(tr.maxd), tr.home and tr.home[1] or 0, tr.home and tr.home[2] or 0))
-  for i = 1, tr.n do io.write(f, string.format("%.6f,%.6f\n", tr.lat[i], tr.lon[i])) end
+local function saveJob(tr, j, units)
+  local first = not j.i
+  local ok, f = pcall(io.open, TRACK_FILE, first and "w" or "a")
+  if not ok or not f then return true, 1 end
+  if first then
+    io.write(f, string.format("T,%s,%d,%d,%d,%.6f,%.6f\n", tr.show or "summary", math.floor(tr.secs or 0),
+      math.floor(tr.dist), math.floor(tr.maxd), tr.home[1], tr.home[2]))
+    j.i = 1
+  end
+  local parts = {}
+  local last = math.min(tr.n, j.i + math.floor(units / 2) - 1)
+  for i = j.i, last do parts[#parts + 1] = string.format("%.6f,%.6f\n", tr.lat[i], tr.lon[i]) end
+  if #parts > 0 then io.write(f, table.concat(parts)) end
   io.close(f)
+  j.i = last + 1
+  return j.i > tr.n, 2 * #parts + 4
 end
 
 -- after a restart: show the saved track only if the last flight ended with a telemetry loss
-local function trLoad()
-  local tr = trNew()
+local function loadJob(tr, j, units)
+  if not j.started then
+    j.started, j.pos, j.rest = true, 0, ""
+  end
   local ok, f = pcall(io.open, TRACK_FILE, "r")
-  if not ok or not f then return tr end
-  local parts = {}
-  while true do
-    local s = io.read(f, 512)
-    if not s or s == "" then break end
-    parts[#parts + 1] = s
-    if #parts > 40 then break end
+  if not ok or not f then return true, 1 end
+  if j.pos > 0 and io.seek then io.seek(f, j.pos) end
+  if j.pos > 0 and not io.seek then                     -- no seek: skip what was already read
+    local skip = j.pos
+    while skip > 0 do local s = io.read(f, math.min(skip, 512)); if not s or s == "" then break end; skip = skip - #s end
   end
+  local s = io.read(f, 512)
   io.close(f)
-  local txt = table.concat(parts)
-  local show, secs, dist, maxd, hlat, hlon = string.match(txt, "^T,(%a+),(%d+),(%d+),(%d+),([%-%d%.]+),([%-%d%.]+)")
-  if show ~= "lost" then return tr end
-  for a, b in string.gmatch(txt, "\n([%-%d%.]+),([%-%d%.]+)") do
-    if tr.n < TR_MAX then tr.n = tr.n + 1; tr.lat[tr.n], tr.lon[tr.n] = tonumber(a), tonumber(b) end
+  if not s or s == "" then
+    if tr.n >= 2 and j.ok then
+      tr.show, tr.fromFile = "lost", true
+      trJob(tr, projectJob)
+      tr.jobs[#tr.jobs + 1] = { fn = qrJob, text = trUrl(tr.lat[tr.n], tr.lon[tr.n]) }
+    else
+      tr.n = 0
+    end
+    return true, 2
   end
-  if tr.n < 2 then return trNew() end
-  tr.show, tr.secs, tr.dist, tr.maxd = "lost", tonumber(secs), tonumber(dist), tonumber(maxd)
-  tr.home, tr.fromFile = { tonumber(hlat), tonumber(hlon) }, true
-  return tr
+  j.pos = j.pos + #s
+  local txt = j.rest .. s
+  local used = 2
+  for line in string.gmatch(txt, "([^\n]*)\n") do
+    if not j.ok then
+      local show, secs, dist, maxd, hlat, hlon = string.match(line, "^T,(%a+),(%d+),(%d+),(%d+),([%-%d%.]+),([%-%d%.]+)")
+      if show ~= "lost" then tr.n = 0; return true, used end
+      j.ok = true
+      tr.secs, tr.dist, tr.maxd = tonumber(secs), tonumber(dist), tonumber(maxd)
+      tr.home = { tonumber(hlat), tonumber(hlon) }
+    else
+      local a, b = string.match(line, "^([%-%d%.]+),([%-%d%.]+)")
+      if a and tr.n < TR_MAX then tr.n = tr.n + 1; tr.lat[tr.n], tr.lon[tr.n] = tonumber(a), tonumber(b) end
+    end
+    used = used + 1
+  end
+  j.rest = string.match(txt, "([^\n]*)$") or ""
+  return false, used
 end
 
+-- ---------------------------------------------------------------- recording
 local function trAdd(tr, lat, lon, now)
   if tr.n > 0 then
+    if now - tr.t < tr.every then return end
     local d = trGeo(tr.lat[tr.n], tr.lon[tr.n], lat, lon)
-    if d < TR_MIN_M or now - tr.t < tr.every then return end
+    if d < TR_MIN_M then return end
     tr.dist = tr.dist + d
   end
-  if tr.n >= TR_MAX then                             -- full: keep every second point, record half as often
+  if tr.n >= TR_MAX then                                -- full: keep every second point, record half as often
     local k = 0
     for i = 1, tr.n, 2 do k = k + 1; tr.lat[k], tr.lon[k] = tr.lat[i], tr.lon[i] end
     for i = k + 1, tr.n do tr.lat[i], tr.lon[i] = nil, nil end
@@ -227,10 +430,21 @@ local function trAdd(tr, lat, lon, now)
   end
 end
 
+-- the flight ended: queue saving, map and QR (each split over several calls)
+local function trFinish(tr)
+  tr.view, tr.qrRuns = nil, nil
+  trJob(tr, saveJob)
+  trJob(tr, projectJob)
+  tr.jobs[#tr.jobs + 1] = { fn = qrJob, text = trUrl(tr.lat[tr.n], tr.lon[tr.n]) }
+end
+
 -- called from refresh and background: arm state from the Betaflight/INAV FM sensor ("*" = disarmed)
-local function trUpdate(widget)
+local function trUpdate(widget, bg)
   local tr = widget.tr
-  if tr == nil then tr = trLoad(); widget.tr = tr end
+  if tr == nil then
+    tr = trNew(); widget.tr = tr
+    trJob(tr, loadJob)                                  -- saved crash track, read in small pieces
+  end
   local _, disarmed, fromSensor = flightMode()
   local g, live = readTel("GPS")
   local fix = nil
@@ -239,7 +453,7 @@ local function trUpdate(widget)
   local now = getTime()
   if armed and not tr.armed then
     if tr.show == "lost" and tr.endT and now - tr.endT < TR_RESUME and not tr.fromFile then
-      tr.show, tr.qr = nil, false                    -- link came back while still armed: same flight
+      tr.show, tr.qr = nil, false                       -- link came back while still armed: same flight
     else
       tr = trNew(); widget.tr = tr
       tr.t0 = now
@@ -249,68 +463,25 @@ local function trUpdate(widget)
     if not tr.home then tr.home = { fix.lat, fix.lon } end
     trAdd(tr, fix.lat, fix.lon, now)
   end
-  if tr.armed and not armed then                     -- flight ended: disarm, or telemetry lost while armed
+  if tr.armed and not armed then                        -- flight ended: disarm, or telemetry lost while armed
     tr.secs = (now - (tr.t0 or now)) / 100
     tr.endT = now
     if tr.n >= 2 and tr.home then
       tr.show = live and "summary" or "lost"
-      tr.cache = nil
-      trSave(tr)
+      trFinish(tr)
     end
   end
   tr.armed = armed
+  if bg and tr.jobs and tr.jobs[1] then trWork(tr, TR_BUDGET_BG) end
 end
 
--- ---------------------------------------------------------------- drawing
-local function trUrl(lat, lon)
-  local u = MAPS_URL .. string.format("%.6f,%.6f", lat, lon)
-  if #u > QR_DATA - 2 then u = MAPS_URL .. string.format("%.5f,%.5f", lat, lon) end
-  return u
+-- end of refresh(), after drawing
+local function trWorkFg(widget)
+  local tr = widget.tr
+  if tr and tr.jobs and tr.jobs[1] then trWork(tr, getUsage and 1000 or TR_BUDGET) end
 end
 
-local function trQr(tr)
-  local lat, lon = tr.lat[tr.n], tr.lon[tr.n]
-  if not tr.qrm or tr.qrLat ~= lat or tr.qrLon ~= lon then
-    tr.qrm, tr.qrLat, tr.qrLon = qrEncode(trUrl(lat, lon)), lat, lon
-  end
-  return tr.qrm
-end
-
-local SCALES = { 10, 20, 50, 100, 200, 500, 1000, 2000, 5000 }
-local function trProject(tr, x0, y0, x1, y1)
-  local c = tr.cache
-  if c and c.x0 == x0 and c.y0 == y0 and c.x1 == x1 and c.y1 == y1 then return c end
-  local h = tr.home
-  local ex, ny = { 0 }, { 0 }
-  for i = 1, tr.n do
-    local _, dx, dy = trGeo(h[1], h[2], tr.lat[i], tr.lon[i])
-    ex[i + 1], ny[i + 1] = dx, dy
-  end
-  local minx, maxx, miny, maxy = 0, 0, 0, 0
-  for i = 1, #ex do
-    minx, maxx = math.min(minx, ex[i]), math.max(maxx, ex[i])
-    miny, maxy = math.min(miny, ny[i]), math.max(maxy, ny[i])
-  end
-  local span = math.max(maxx - minx, maxy - miny, 30) * 1.15
-  local sc = math.min((x1 - x0 - 30) / span, (y1 - y0 - 34) / span)
-  local cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-  local mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-  c = { x0 = x0, y0 = y0, x1 = x1, y1 = y1, px = {}, py = {}, sc = sc }
-  for i = 1, #ex do
-    c.px[i] = math.floor(mx + (ex[i] - cx) * sc + 0.5)
-    c.py[i] = math.floor(my - (ny[i] - cy) * sc + 0.5)
-  end
-  c.scale = SCALES[1]
-  for _, s in ipairs(SCALES) do if s * sc <= (x1 - x0) * 0.3 then c.scale = s end end
-  c.shade = {}
-  for k = 1, 8 do
-    local t = (k / 8) ^ 1.6
-    c.shade[k] = lcd.RGB(math.floor(25 + 105 * t), math.floor(25 + 175 * t), math.floor(25 + 185 * t))
-  end
-  tr.cache = c
-  return c
-end
-
+-- ---------------------------------------------------------------- drawing (precomputed data only)
 local function pin(x, y, col)
   if lcd.drawFilledCircle then lcd.drawFilledCircle(x, y - 13, 7, col)
   else lcd.drawFilledRectangle(x - 6, y - 19, 13, 12, col) end
@@ -322,36 +493,39 @@ end
 local function arrow(x, y, deg, L, col)
   local a = math.rad(deg)
   local sx, sy = math.sin(a), -math.cos(a)
-  local tx, ty = x + sx * L, y + sy * L
-  lcd.drawLine(math.floor(x - sx * L), math.floor(y - sy * L), math.floor(tx), math.floor(ty), SOLID, col)
-  lcd.drawLine(math.floor(x - sx * L) + 1, math.floor(y - sy * L), math.floor(tx) + 1, math.floor(ty), SOLID, col)
+  local tx, ty = math.floor(x + sx * L), math.floor(y + sy * L)
+  local fx, fy = math.floor(x - sx * L), math.floor(y - sy * L)
+  lcd.drawLine(fx, fy, tx, ty, SOLID, col)
+  lcd.drawLine(fx + 1, fy, tx + 1, ty, SOLID, col)
   for _, s in ipairs({ -1, 1 }) do
     local b = a + math.pi + s * 0.5
-    lcd.drawLine(math.floor(tx), math.floor(ty), math.floor(tx + math.sin(b) * 9), math.floor(ty - math.cos(b) * 9), SOLID, col)
+    lcd.drawLine(tx, ty, math.floor(tx + math.sin(b) * 9), math.floor(ty - math.cos(b) * 9), SOLID, col)
   end
+end
+
+local function waiting(x, y)
+  lcd.drawText(x, y, "PREPARING...", SMLSIZE + LABEL)
 end
 
 -- full screen QR (tap on the map in widget full screen mode)
 local function drawTraceQr(widget, z, top)
   local tr = widget.tr
-  local q = trQr(tr)
-  local lat, lon = tr.lat[tr.n], tr.lon[tr.n]
+  local v = tr.view
   local avail = z.y + z.h - top - 16
   local px = math.max(2, math.floor(avail / (QR_N + 4)))
   local size = QR_N * px
   local qx, qy = z.x + 40, top + math.floor((z.y + z.h - top - size) / 2)
-  if q then drawQr(q, qx, qy, px) end
+  if tr.qrRuns then drawQr(tr.qrRuns, qx, qy, px) else waiting(qx, qy) end
+  if not v then return end
   local x0, y = qx + size + 36, top + 18
   local cp = (z.w >= 400) and 4 or 3
   lcd.drawText(x0, y, (tr.show == "lost") and "CRASH FINDER" or "LAST POSITION", SMLSIZE + ((tr.show == "lost") and ORANGE or LABEL)); y = y + 20
   lcd.drawText(x0, y, "SCAN TO OPEN THE MAP", SMLSIZE + LABEL); y = y + 24
   lcd.drawText(x0, y, "LAST FIX", SMLSIZE + LABEL); y = y + 15
-  dotText(string.format("%.6f", lat), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 4
-  dotText(string.format("%.6f", lon), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 10
-  local d, dx, dy = trGeo(tr.home[1], tr.home[2], lat, lon)
-  local _, dir = trBearing(dx, dy)
+  dotText(string.format("%.6f", v.lat), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 4
+  dotText(string.format("%.6f", v.lon), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 10
   lcd.drawText(x0, y, "FROM HOME", SMLSIZE + LABEL); y = y + 15
-  dotText(trMetres(d) .. " " .. dir, x0, y, cp + 1, cp, HEAD); y = y + 6 * (cp + 1) + 10
+  dotText(v.d .. " " .. v.dir, x0, y, cp + 1, cp, HEAD); y = y + 6 * (cp + 1) + 10
   lcd.drawText(x0, y, "TAP: BACK TO THE TRACK", SMLSIZE + DIMVAL)
 end
 
@@ -361,51 +535,39 @@ local function drawTrace(widget, z, top, bot, grid, blinkOff)
   local lost = tr.show == "lost"
   local split = z.x + math.floor(z.w * 0.625)
   local x0, x1 = z.x + 14, split - 12
-  if grid then
-    for yy = top + 3, bot, 12 do
-      for xx = x0 + 3, x1, 12 do lcd.drawFilledRectangle(xx, yy, 2, 2, GRID) end
-    end
+  local box = tr.box
+  if not box or box[1] ~= x0 or box[2] ~= top or box[3] ~= x1 or box[4] ~= bot then
+    tr.box = { x0, top, x1, bot }                       -- map area changed (first frame): project again
+    if box and tr.view then tr.view = nil; trJob(tr, projectJob) end
   end
-  local c = trProject(tr, x0, top, x1, bot)
-  local n = #c.px
-  local hx, hy = c.px[1], c.py[1]
-  local lx, ly = c.px[n], c.py[n]
-  if lost then lcd.drawLine(hx, hy, lx, ly, DOTTED, lcd.RGB(130, 55, 35)) end
-  local every = (n > 150) and 2 or 1
-  for i = 2, n, every do                             -- dotted path, fading from home to the last fix
-    local k = math.max(1, math.ceil((i - 1) / (n - 1) * 8))
-    lcd.drawFilledRectangle(c.px[i] - 1, c.py[i] - 1, 3, 3, c.shade[k])
-  end
-  lcd.drawRectangle(hx - 5, hy - 5, 11, 11, HEAD)
-  dotText("H", hx + 9, hy - 7, 2, 2, HEAD)
-  pin(lx, ly, ORANGE)
-  -- north marker, scale bar, title
+  local tt = tr.fromFile and "TRACE SAVED" or "TRACE"
+  lcd.drawText(x1 - (lcd.sizeText(tt, SMLSIZE) or 40), top, tt, SMLSIZE + ORANGE)
+  lcd.drawLine(split, top, split, bot, DOTTED, SEP)
+  local v = tr.view
+  if not v then waiting(x0 + 6, top + 4); return end
+  if lost then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
+  local dots = v.dots
+  for k = 1, #dots, 3 do lcd.drawFilledRectangle(dots[k], dots[k + 1], 3, 3, dots[k + 2]) end
+  lcd.drawRectangle(v.hx - 5, v.hy - 5, 11, 11, HEAD)
+  lcd.drawText(v.hx + 9, v.hy - 7, "H", SMLSIZE + HEAD)
+  pin(v.lx, v.ly, ORANGE)
+  -- north marker and scale bar
   local nx, ny = x0 + 6, top + 4
   if lcd.drawFilledTriangle then lcd.drawFilledTriangle(nx + 5, ny, nx, ny + 10, nx + 10, ny + 10, LABEL)
   else lcd.drawFilledRectangle(nx + 3, ny, 5, 10, LABEL) end
-  dotText("N", nx + 2, ny + 14, 2, 2, LABEL)
-  local sw = math.floor(c.scale * c.sc + 0.5)
+  lcd.drawText(nx + 1, ny + 11, "N", SMLSIZE + LABEL)
   local sx, sy = x0 + 6, bot - 6
-  lcd.drawFilledRectangle(sx, sy, sw, 1, LABEL)
+  lcd.drawFilledRectangle(sx, sy, v.sw, 1, LABEL)
   lcd.drawFilledRectangle(sx, sy - 3, 1, 4, LABEL)
-  lcd.drawFilledRectangle(sx + sw - 1, sy - 3, 1, 4, LABEL)
-  dotText(trMetres(c.scale), sx + sw + 6, sy - 4, 2, 2, LABEL)
-  local tt = tr.fromFile and "TRACE SAVED" or "TRACE"
-  lcd.drawText(x1 - (lcd.sizeText(tt, SMLSIZE) or 40), top, tt, SMLSIZE + ORANGE)
-  for yy = top, bot, 3 do lcd.drawFilledRectangle(split, yy, 1, 1, SEP) end
+  lcd.drawFilledRectangle(sx + v.sw - 1, sy - 3, 1, 4, LABEL)
+  lcd.drawText(sx + v.sw + 6, sy - 7, v.slabel, SMLSIZE + LABEL)
   -- right panel
   local px0 = split + 12
   local cp = (z.w >= 400) and 5 or 3
-  local step = 6 * cp + 16
   local y = top
-  local d, dx, dy = trGeo(tr.home[1], tr.home[2], tr.lat[tr.n], tr.lon[tr.n])
-  local deg, dir = trBearing(dx, dy)
   if not lost then
-    local secs = math.floor(tr.secs or 0)
-    for _, r in ipairs({ { "FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), HEAD },
-                         { "DISTANCE", trMetres(tr.dist), VALUE },
-                         { "MAX FROM HOME", trMetres(tr.maxd), VALUE },
-                         { "LANDED", trMetres(d) .. " " .. dir, VALUE } }) do
+    local step = 6 * cp + 16
+    for _, r in ipairs(v.rows) do
       if y + step - 6 > bot then break end
       lcd.drawText(px0, y, r[1], SMLSIZE + LABEL)
       dotText(r[2], px0, y + 15, cp, cp - 1, r[3])
@@ -415,19 +577,33 @@ local function drawTrace(widget, z, top, bot, grid, blinkOff)
     local big = cp + 1
     lcd.drawText(px0, y, "CRASH FINDER", SMLSIZE + RED); y = y + 16
     lcd.drawText(px0, y, "LAST FIX FROM HOME", SMLSIZE + LABEL); y = y + 14
-    dotText(trMetres(d), px0, y, big, big - 1, ORANGE)
+    dotText(v.d, px0, y, big, big - 1, ORANGE)
     y = y + 6 * big + 2
-    dotText(dir, px0, y, big, big - 1, ORANGE)
-    arrow(px0 + dotWidth(dir, big) + 26, y + math.floor(5 * big / 2), deg, 13, ORANGE)
-    y = y + 6 * big + 8
-    local q = trQr(tr)
-    local qpx = (z.w >= 400) and 2 or 1
-    if q and y + (QR_N + 2) * qpx <= bot + 4 then
-      drawQr(q, px0 + 2 * qpx, y + 2 * qpx, qpx)
-      lcd.drawText(px0 + (QR_N + 6) * qpx, y + 4, "TAP FOR", SMLSIZE + LABEL)
-      lcd.drawText(px0 + (QR_N + 6) * qpx, y + 16, "BIG QR", SMLSIZE + LABEL)
+    dotText(v.dir, px0, y, big, big - 1, ORANGE)
+    arrow(px0 + dotWidth(v.dir, big) + 26, y + math.floor(5 * big / 2), v.deg, 13, ORANGE)
+    y = y + 6 * big + 14
+    -- no small QR here (too many draw calls for one refresh): the QR code has its own full screen page
+    if y + 28 <= bot + 4 then
+      if tr.qrRuns then
+        lcd.drawText(px0, y, "QR CODE READY", SMLSIZE + HEAD)
+        lcd.drawText(px0, y + 14, "TAP THE MAP TO SHOW IT", SMLSIZE + LABEL)
+      else
+        lcd.drawText(px0, y, "QR CODE...", SMLSIZE + LABEL)
+      end
     end
   end
 end
 
-TRACE = { update = trUpdate, draw = drawTrace, drawQr = drawTraceQr, qrEncode = qrEncode }
+-- test helper (PC only): encode a text in one go
+local function qrEncodeNow(text)
+  local t = { jobs = {} }
+  t.jobs[1] = { fn = qrJob, text = text }
+  local j = t.jobs[1]
+  while true do
+    local done = qrJob(t, j, 100000)
+    if done then break end
+  end
+  return j.m
+end
+
+TRACE = { update = trUpdate, work = trWorkFg, draw = drawTrace, drawQr = drawTraceQr, qrEncode = qrEncodeNow }
