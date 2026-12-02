@@ -7,9 +7,11 @@ Lost a quad in the bush? The new **TRACE page** shows where it went down.
   each landing (flight time, distance flown, max distance from home, landing spot).
 - **Crash finder:** when the link drops while armed, the page shows the distance and direction from home, the
   last coordinates and a **QR code**: scan it with your phone to open the spot in Google Maps.
+  Short telemetry dropouts (under 5 s) do not trigger it: the flight keeps recording, and if the link comes back
+  within 30 s the same flight simply goes on.
 - The track draws itself from home to the last position, with a small pixel quad flying the path.
 - Tracks survive a radio restart; tap in widget full screen mode to see the older flights.
-- **Test it without flying:** put `WIDGETS/TPTRACE/simtest.txt` with the word `lost` or `disarm` on the SD card
+- **Test it without flying:** put `WIDGETS/TPTRACE/simtest.txt` with the word `lost`, `disarm` or `glitch` on the SD card
   and restart: the widgets fake a full flight.
 - Design revisions on every page (clearer alarms, readable values after a telemetry loss, `ARMED` tag).
 - Fixed: the `TrailCol` option showed the wrong colour on EdgeTX 2.11. The stick dot now stays ice white.
