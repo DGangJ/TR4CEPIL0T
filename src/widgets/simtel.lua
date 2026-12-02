@@ -1,6 +1,7 @@
 -- ---------------------------------------------------------------- test mode (no drone needed)
 -- Put /WIDGETS/<TRACE widget folder>/simtest.txt on the SD card with one word: "lost" (telemetry lost while armed =
--- crash finder) or "disarm" (normal landing = summary), optionally followed by "lat,lon" for home.
+-- crash finder), "disarm" (normal landing = summary) or "glitch" (landing, with a 3 s and a 10 s telemetry dropout
+-- in flight), optionally followed by "lat,lon" for home.
 -- The widget then fakes the telemetry: 15 s disarmed on the ground, 60 s armed flight around home,
 -- then the chosen ending. Every widget of the pack sees the same fake telemetry. The file is rewritten to "done" so the next radio start shows the saved track.
 local SIM_FILE = "/WIDGETS/SQTRACE/simtest.txt"
@@ -11,7 +12,7 @@ local function simInit()
   local txt = io.read(f, 120) or ""
   io.close(f)
   local mode = string.match(string.lower(txt), "(%a+)")
-  if mode ~= "lost" and mode ~= "disarm" then return end
+  if mode ~= "lost" and mode ~= "disarm" and mode ~= "glitch" then return end
   local lat, lon = string.match(txt, "([%-%d%.]+)%s*,%s*([%-%d%.]+)")
   lat, lon = tonumber(lat), tonumber(lon)
   if not (lat and lon) then
@@ -43,6 +44,13 @@ local function simInit()
       return last[name], false
     end
     local s = fly and (t - SIM_GROUND) / SIM_FLY or (ended and 1 or 0)
+    if mode == "glitch" and fly then                -- dropouts at 20-23 s and 40-50 s of the flight
+      local ft = t - SIM_GROUND
+      if (ft >= 2000 and ft < 2300) or (ft >= 4000 and ft < 5000) then
+        if last[name] == nil then return nil, false end
+        return last[name], false
+      end
+    end
     local v
     if name == "GPS" then
       local a = 2 * math.pi * s

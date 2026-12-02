@@ -67,7 +67,7 @@ Not affiliated with RadioMaster or EdgeTX.
            radios=v.get("radios", ""), sw=v["screen"][0], sh=v["screen"][1], ver=VERSION, brand=v["brand"], theme=v["theme"]["name"], trails=w["trails"],
            inputs=w["inputs"], sim=w.get("sim") or "-",
            trace=("- TRACE page (GPS track + crash finder with QR code): a third screen with %s.\n"
-                  "  Test it without a drone: put WIDGETS/%s/simtest.txt with the word lost or disarm,\n"
+                  "  Test it without a drone: put WIDGETS/%s/simtest.txt with the word lost, disarm or glitch,\n"
                   "  restart, and the widgets fake a 75 s flight (the file is then rewritten to done).\n"
                   % (w["trace"], w["trace_dir"])) if v.get("trace") and w.get("trace") else "")
     open(os.path.join(out, "README.txt"), "w").write(txt + credits(""))

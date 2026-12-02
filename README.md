@@ -116,10 +116,13 @@ Needs a GPS on the drone and Betaflight/INAV telemetry (`GPS` and `FM` sensors; 
 - **Crash finder:** when the telemetry is lost while armed the right side turns into `CRASH FINDER`: distance and
   direction from home with an arrow, last coordinates and the QR code (`maps.google.com/?q=lat,lon`).
   Scan it with the phone camera to open the spot in Google Maps.
+- **Short dropouts are ignored:** the crash finder opens only when the telemetry stays lost for 5 s. During a
+  shorter dropout the page shows `NO TELEMETRY` and keeps recording. If the link comes back within 30 s while the
+  drone is still armed, the crash finder closes and the same flight goes on (it is saved once, in the same slot).
 - **Last 3 flights** are saved on the SD card (`WIDGETS/TPTRACE/track1.txt` .. `track3.txt`) and survive a restart.
   In widget full screen mode, tap to see the older ones. A new arm starts a new track.
 - **Test without a drone:** put a text file `WIDGETS/TPTRACE/simtest.txt` on the SD card containing `lost`
-  (crash finder) or `disarm` (normal landing). At the next start the widgets fake a 75 s flight (15 s on the
+  (crash finder), `disarm` (normal landing) or `glitch` (landing, with a 3 s and a 10 s telemetry dropout in flight). At the next start the widgets fake a 75 s flight (15 s on the
   ground, 60 s armed around your last saved GPS position, then the chosen ending). The file is then rewritten
   to `done`; delete it afterwards. The test leaves a fake flight in the saved tracks.
 - All the heavy work (saving, map, QR code) is spread over many screen refreshes, so the radio never hits its

@@ -14,6 +14,7 @@ local TR_DRAW = 100         -- at most this many path segments drawn per frame
 local TR_EVERY = 100        -- 10 ms ticks between points (1 s)
 local TR_MIN_M = 10         -- minimum movement between points (metres)
 local TR_RESUME = 3000      -- telemetry back within 30 s while still armed: same flight
+local TR_GRACE = 500        -- a telemetry dropout must last 5 s before the crash finder opens
 local TR_RECENT = 12        -- the last ~12 s of the track are drawn brighter and thicker
 local TR_BUDGET = 5         -- work units per refresh() (1 unit ~ 100 Lua instructions); drawing comes on top
 local TR_BUDGET_BG = 30     -- work units per background() call (widget not on screen: nothing to draw)
@@ -475,7 +476,9 @@ end
 -- the flight ended: pick a slot (empty or oldest), queue saving, map and QR (each split over several calls)
 local function trFinish(tr)
   local slot, maxs = nil, 0
+  if tr.keepSlot and tr.slot then slot, maxs = tr.slot, tr.seq - 1 end   -- resumed flight: same slot
   for k = 1, TR_SLOTS do
+    if slot then break end
     if SL.seq[k] then
       if SL.seq[k] > maxs then maxs = SL.seq[k] end
     elseif not slot then slot = k end
@@ -509,9 +512,16 @@ local function trUpdate(widget, bg)
   if live and type(g) == "table" and g.lat and g.lon and (g.lat ~= 0 or g.lon ~= 0) then fix = g end
   local armed = fromSensor and live and not disarmed
   local now = getTime()
+  -- short dropout (link warning for a few seconds): the flight goes on, nothing is saved yet
+  if live then tr.lossT = nil
+  elseif tr.armed then
+    tr.lossT = tr.lossT or now
+    if now - tr.lossT < TR_GRACE then armed = true end
+  end
   if armed and not tr.armed then
     if tr.show == "lost" and tr.endT and now - tr.endT < TR_RESUME and not tr.fromFile then
-      tr.show = nil                                     -- link came back while still armed: same flight
+      tr.show, tr.jobs, tr.view, tr.qrRuns = nil, {}, nil, nil   -- link came back while still armed: same flight
+      tr.keepSlot = true                                -- saved again later into the same slot
     else
       tr = trNew(); widget.tr, widget.idx = tr, 1       -- new flight: the page starts again
       tr.t0 = now
@@ -522,8 +532,9 @@ local function trUpdate(widget, bg)
     trAdd(tr, fix.lat, fix.lon, now)
   end
   if tr.armed and not armed then                        -- flight ended: disarm, or telemetry lost while armed
-    tr.secs = (now - (tr.t0 or now)) / 100
+    tr.secs = ((tr.lossT or now) - (tr.t0 or now)) / 100   -- a lost flight ends when the link dropped
     tr.endT = now
+    tr.lossT = nil
     if tr.n >= 2 and tr.home then
       tr.show = live and "summary" or "lost"
       trFinish(tr)
@@ -701,7 +712,8 @@ local function drawPage(widget, z, top, bot, lh, full)
   local by = bot + 6
   local nsl = #SL.order
   if tr.armed then
-    lcd.drawText(z.x + 12, by, "RECORDING", SMLSIZE + ORANGE)
+    if tr.lossT then lcd.drawText(z.x + 12, by, "NO TELEMETRY: STILL RECORDING", SMLSIZE + AMBER)
+    else lcd.drawText(z.x + 12, by, "RECORDING", SMLSIZE + ORANGE) end
   elseif tr.show then
     local idx = tr.fromFile and (widget.idx or 1) or 1
     local t = (idx == 1) and "LAST FLIGHT" or "OLDER FLIGHT"
@@ -741,7 +753,7 @@ local function drawPage(widget, z, top, bot, lh, full)
   local y = top
   if tr.armed then
     local secs = math.floor((now - (tr.t0 or now)) / 100)
-    lcd.drawText(px0, y, "RECORDING", SMLSIZE + ORANGE); y = y + lh + 8
+    lcd.drawText(px0, y, tr.lossT and "NO TELEMETRY" or "RECORDING", SMLSIZE + (tr.lossT and AMBER or ORANGE)); y = y + lh + 8
     y = field("FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), px0, y, cp, HEAD, lh)
     y = field("FROM HOME", v.d .. " " .. v.dir, px0, y, cp, VALUE, lh)
     field("DISTANCE", trMetres(tr.dist), px0, y, cp, VALUE, lh)
