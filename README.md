@@ -14,10 +14,20 @@ TR4CEPIL0T turns the radio screen into a black, dot-matrix cockpit. Its signatur
 both gimbals**, surrounded by the telemetry that matters while flying: link quality, RSSI, drone and radio
 battery, flight mode, GPS and timers.
 
+**New in v1.2: TR4CE Finder.** A TRACE page draws the GPS track of your last flights and, when the link drops
+while armed, turns into a **crash finder**: distance and direction from home, the last coordinates and a
+**QR code** that opens the spot in Google Maps on your phone.
+
+<p align="center">
+<img src="docs/images/trace_crash_finder.png" width="400" alt="TRACE page - crash finder">
+<img src="docs/images/trace_summary.png" width="400" alt="TRACE page - flight summary">
+</p>
+
 ## What's in the pack
 
 - **TPTrails** — page 1: gimbal trails, telemetry top bar, flight mode, GPS (with last known position), time, date and timers.
 - **TPInputs** — page 2: sticks, pots, gyro, switches and extra telemetry.
+- **TPTrace** — page 3 (new in v1.2): GPS track of the last 3 flights, flight summary and crash finder with a QR code.
 - **TPSim** — a page for a simulator model: RF state, session time, flights, virtual pack timer.
 - **Theme** matching the widgets, **boot and shutdown splash** (plus alternative splashes).
 - **LED ring effects** for the gimbal rings (TX15 pack only: 10 effects, 9 of them in 10 colours).
@@ -68,7 +78,7 @@ switch has.
 
 1. **Theme:** SYS > Themes > `TR4CEPIL0T`.
 2. **Screens:** Model > Screens > add a screen with layout **Full screen (1x1)**, top bar and sliders off,
-   and choose the `TPTrails` widget. Add a second screen with `TPInputs`.
+   and choose the `TPTrails` widget. Add a second screen with `TPInputs` and a third with `TPTrace`.
 3. **Widget options** (colours, stick mode, alerts): long press the widget > Widget settings.
 4. **LED effects (TX15 pack):** Special Functions > **RGB leds** > choose a script (e.g. `iOrbit`, `iStick`, `ScanC`).
 5. **Sounds:** Special Functions > **Play Track**. They are installed in `SOUNDS/pt`; move them to `SOUNDS/en`
@@ -93,7 +103,33 @@ The layout also adapts to 320x240 screens (short labels, compact grid).
 - Bottom right: time with the date (small, accent colour). Automatically shows timer 1 while it is counting.
   In widget full screen mode (double tap the widget; exit with a long press on RTN) each tap on the bottom
   right, or ENTER, cycles time -> T1 (flight) -> T2 (pack) -> time.
-- Options: `Accent` (colour), `TrailCol` (trail colour), `StickMode` (1-4), `Grid`, `Alerts`.
+- Options: `Accent` (colour), `TrailCol` (trail colour; the stick dot itself stays ice white), `StickMode` (1-4), `Grid`, `Alerts`.
+
+### Page 3 — TRACE / TR4CE Finder (`TPTrace`)
+Needs a GPS on the drone and Betaflight/INAV telemetry (`GPS` and `FM` sensors; `*` in the flight mode = disarmed).
+- **Recording:** from arm to disarm the position is stored every second (when the drone moved at least 10 m,
+  up to 300 points; long flights keep every second point). It keeps recording while another page is on screen.
+  While armed the page shows a live map, flight time, distance from home and distance flown.
+- **After a landing:** the track of the flight, drawn from home (`H`) to the landing spot with a short animation
+  (a small pixel quad flies the path), the last seconds brighter; flight time, distance flown, maximum distance
+  from home, landing spot, and the QR code of the last position.
+- **Crash finder:** when the telemetry is lost while armed the right side turns into `CRASH FINDER`: distance and
+  direction from home with an arrow, last coordinates and the QR code (`maps.google.com/?q=lat,lon`).
+  Scan it with the phone camera to open the spot in Google Maps.
+- **Last 3 flights** are saved on the SD card (`WIDGETS/TPTRACE/track1.txt` .. `track3.txt`) and survive a restart.
+  In widget full screen mode, tap to see the older ones. A new arm starts a new track.
+- **Test without a drone:** put a text file `WIDGETS/TPTRACE/simtest.txt` on the SD card containing `lost`
+  (crash finder) or `disarm` (normal landing). At the next start the widgets fake a 75 s flight (15 s on the
+  ground, 60 s armed around your last saved GPS position, then the chosen ending). The file is then rewritten
+  to `done`; delete it afterwards. The test leaves a fake flight in the saved tracks.
+- All the heavy work (saving, map, QR code) is spread over many screen refreshes, so the radio never hits its
+  Lua CPU limit.
+- Options: `Accent`, `Alerts`.
+
+<p align="center">
+<img src="docs/images/trace_recording.png" width="400" alt="TRACE page - recording">
+<img src="docs/images/trace_animation.png" width="400" alt="TRACE page - track animation">
+</p>
 
 ### Page 2 — Inputs (`TPInputs`)
 - Sticks (ROLL, PITCH, THR, YAW), pots, gyro (tilt), switches, extra telemetry

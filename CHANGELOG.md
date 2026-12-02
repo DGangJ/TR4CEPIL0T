@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.0 — TR4CE Finder
+- New **TPTrace** widget (page 3): GPS track of the last 3 flights, live map while armed, flight summary after a
+  landing, and a **crash finder** with distance/direction from home and a QR code to Google Maps after a
+  telemetry loss. Tracks saved on the SD card; tap in full screen for the older flights.
+- Track drawn as a line that animates from home to the landing spot (a small pixel quad flies the path);
+  the last seconds of the flight are brighter.
+- Heavy work (saving, map projection, QR encoding) split over many refreshes: no Lua CPU limit at the end of a flight.
+- Test mode: `WIDGETS/TPTRACE/simtest.txt` (`lost` or `disarm`) fakes a flight for every widget, no drone needed.
+- Design revisions from the 2026-11 design audit (all packs): alarm values in solid blocks, readable stale
+  values after a telemetry loss, `ARMED` tag next to the flight mode, satellites as a normal value (amber below 6),
+  visible tracks for inactive switch positions.
+- `TrailCol` fixed on EdgeTX 2.11 (the colour picker value was read wrongly: an orange trail showed blue);
+  the stick dot now stays ice white and only the trail takes the chosen colour.
+- Faster dot-matrix text (cached glyphs and widths).
+
 ## v1.1.0 — Global EdgeTX packs
 - New packs for every landscape EdgeTX colour screen: `TR4CEPIL0T_EdgeTX_480x320`, `_480x272`, `_320x240`, `_800x480`
   (same widgets, splash and theme for each size, sounds, no LED effects).

@@ -52,7 +52,7 @@ SET UP
 - Theme: SYS > Themes > {theme}.
 - Screens: Model > Screens > add a screen, layout "Full screen (1x1)", top bar and
   sliders off, widget {trails} (page 1). Add a second screen with {inputs} (page 2).
-- Simulator model: a screen with {sim}.
+{trace}- Simulator model: a screen with {sim}.
 - Widget options (colours, stick mode, alerts): long press the widget > Widget settings.
 {leds}- Sounds: Special Functions > Play Track (SOUNDS/pt; move them to SOUNDS/en for an
   English voice pack).
@@ -65,7 +65,11 @@ Not affiliated with RadioMaster or EdgeTX.
            folders=", ".join(f for f in ("WIDGETS", "IMAGES", "SCRIPTS", "THEMES", "SOUNDS") if f != "SCRIPTS" or v.get("leds")),
            leds="- LED effects: Special Functions > RGB leds > choose a script (e.g. iOrbit, iStick).\n" if v.get("leds") else "",
            radios=v.get("radios", ""), sw=v["screen"][0], sh=v["screen"][1], ver=VERSION, brand=v["brand"], theme=v["theme"]["name"], trails=w["trails"],
-           inputs=w["inputs"], sim=w.get("sim") or "-")
+           inputs=w["inputs"], sim=w.get("sim") or "-",
+           trace=("- TRACE page (GPS track + crash finder with QR code): a third screen with %s.\n"
+                  "  Test it without a drone: put WIDGETS/%s/simtest.txt with the word lost or disarm,\n"
+                  "  restart, and the widgets fake a 75 s flight (the file is then rewritten to done).\n"
+                  % (w["trace"], w["trace_dir"])) if v.get("trace") and w.get("trace") else "")
     open(os.path.join(out, "README.txt"), "w").write(txt + credits(""))
 
 
