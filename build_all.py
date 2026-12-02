@@ -85,6 +85,7 @@ def build_widgets(out, v):
         if v.get("trace_style") == "dots":
             assert "local TR_DOTS = false" in xb
             xb = xb.replace("local TR_DOTS = false", "local TR_DOTS = true ")
+    db = open(os.path.join(SRC, "widgets", "drone_body.lua")).read() if w.get("drone") else None
     a, b = "local ORANGE   = lcd.RGB(255, 28, 40)    -- main colour", "local AMBER    = lcd.RGB(255, 210, 0)    -- warning colour"
     assert a in c and b in c, "colour placeholders not found in common.lua"
     c = c.replace(a, "local ORANGE   = lcd.RGB(%d, %d, %d)    -- main colour (change it in Widget Settings > Accent)" % v["accent"])
@@ -99,7 +100,8 @@ def build_widgets(out, v):
             (tb, w["trails"], w["trails_dir"], "page 1: gimbal trails, telemetry top bar, flight mode, date and time"),
             (ib, w["inputs"], w["inputs_dir"], "page 2: sticks, pots, gyro, switches and extra telemetry"),
             (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, trails"),
-            (xb, w.get("trace") if xb else None, w.get("trace_dir"), "page 3: TRACE, GPS track of the last flights + crash finder with QR code")):
+            (xb, w.get("trace") if xb else None, w.get("trace_dir"), "page 3: TRACE, GPS track of the last flights + crash finder with QR code"),
+            (db, w.get("drone") if db else None, w.get("drone_dir"), "DRONE page: pixel quad that follows the sticks (roll, pitch, yaw, throttle)")):
         if not name:
             continue
         body = c + body
@@ -108,6 +110,8 @@ def build_widgets(out, v):
         body = body.replace('"SQTrails"', '"%s"' % w["trails"]).replace('"SQInputs"', '"%s"' % w["inputs"]).replace("SQTrails", w["trails"])
         if w.get("trace_dir"):
             body = body.replace("/WIDGETS/SQTRACE/", "/WIDGETS/%s/" % w["trace_dir"]).replace('"SQTrace"', '"%s"' % w["trace"])
+        if w.get("drone"):
+            body = body.replace('"SQDrone"', '"%s"' % w["drone"])
         hdr = ("-- %s  (/WIDGETS/%s/main.lua)  -  %s\n-- %s\n" % (name, folder, v["brand"], desc)) + credits("-- ") + (
                "-- Adapts to 480x320, 480x272, 320x240 and 800x480 colour screens (EdgeTX 2.11+).\n"
                "-- Use on a screen with a Full screen (1x1) layout, top bar and sliders turned off.\n\n")
