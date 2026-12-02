@@ -82,6 +82,9 @@ def build_widgets(out, v):
         xb = open(os.path.join(SRC, "widgets", "trace_body.lua")).read()
         assert "--@TRACE@\n" in xb, "TRACE placeholder not found in trace_body.lua"
         xb = xb.replace("--@TRACE@\n", open(os.path.join(SRC, "widgets", "trace.lua")).read())
+        if v.get("trace_style") == "dots":
+            assert "local TR_DOTS = false" in xb
+            xb = xb.replace("local TR_DOTS = false", "local TR_DOTS = true ")
     a, b = "local ORANGE   = lcd.RGB(255, 28, 40)    -- main colour", "local AMBER    = lcd.RGB(255, 210, 0)    -- warning colour"
     assert a in c and b in c, "colour placeholders not found in common.lua"
     c = c.replace(a, "local ORANGE   = lcd.RGB(%d, %d, %d)    -- main colour (change it in Widget Settings > Accent)" % v["accent"])

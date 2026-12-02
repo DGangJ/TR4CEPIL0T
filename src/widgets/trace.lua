@@ -545,6 +545,7 @@ end
 
 -- ---------------------------------------------------------------- drawing (precomputed data only)
 local TR_ANIM = 250         -- the path draws itself from home to the last fix in 2.5 s
+local TR_DOTS = false       -- path style: false = line, true = dotted (set by the build: trace_style)
 local TR_LIVE = 500         -- while armed, the live map is projected again every 5 s
 
 local function pin(x, y, col)
@@ -575,26 +576,60 @@ local function stampText(st)
 end
 
 -- map in the box x0..x1 / top..bot; during the animation the pin follows the drawn path
+-- dotted path (TR_DOTS): 3 px dots every 5 px along the track, built a few segments per frame
+local function buildPts(v)
+  local dots, pts = v.dots, v.pts
+  if not pts then pts = {}; v.pts, v.pk, v.ax, v.ay = pts, 1, v.hx, v.hy end
+  local seg = 0
+  while v.pk <= #dots and seg < 25 do
+    local bx, by, c = dots[v.pk], dots[v.pk + 1], dots[v.pk + 2]
+    local dx, dy = bx - v.ax, by - v.ay
+    local steps = math.max(1, math.floor(math.max(math.abs(dx), math.abs(dy)) / 5))
+    for i = 1, steps do
+      pts[#pts + 1] = math.floor(v.ax + dx * i / steps + 0.5)
+      pts[#pts + 1] = math.floor(v.ay + dy * i / steps + 0.5)
+      pts[#pts + 1] = c
+    end
+    v.ax, v.ay, v.pk, seg = bx, by, v.pk + 3, seg + 1
+  end
+  return v.pk > #dots
+end
+
+-- map in the box x0..x1 / top..bot. The path draws itself from home to the last fix (TR_ANIM):
+-- line style: the pin follows the drawn end; dotted style: a bigger dot leads and the pin waits at the end
 local function drawMap(tr, v, x0, top, x1, bot, now, lost)
-  local dots = v.dots
-  local nd = #dots / 3
+  local list, step = v.dots, 3
+  if TR_DOTS then
+    if not buildPts(v) then
+      if v.anim then v.anim = now; list = {}               -- animation starts once the dots are ready
+      else list = (tr.ptsV and tr.ptsV.pts) or {} end      -- live map: previous dots until the new ones are ready
+    else list = v.pts; tr.ptsV = v end
+  end
+  local nd = #list / step
   local shown = nd
   if v.anim then shown = math.min(nd, math.floor(nd * (now - v.anim) / TR_ANIM)) end
   local done = shown >= nd
-  if done then v.anim = nil end
+  if done and #list > 0 then v.anim = nil end
   if lost and done then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
-  local ax, ay = v.hx, v.hy                             -- continuous 2 px line from home to the last fix
-  for k = 1, shown * 3, 3 do
-    local bx, by, c = dots[k], dots[k + 1], dots[k + 2]
-    lcd.drawLine(ax, ay, bx, by, SOLID, c)
-    lcd.drawLine(ax + 1, ay, bx + 1, by, SOLID, c)
-    lcd.drawLine(ax, ay + 1, bx, by + 1, SOLID, c)
-    ax, ay = bx, by
+  if TR_DOTS then
+    for k = 1, shown * 3, 3 do lcd.drawFilledRectangle(list[k] - 1, list[k + 1] - 1, 3, 3, list[k + 2]) end
+    if not done and shown > 0 then
+      lcd.drawFilledRectangle(list[shown * 3 - 2] - 3, list[shown * 3 - 1] - 3, 7, 7, HEAD)
+    end
+  else
+    local ax, ay = v.hx, v.hy                           -- continuous 2 px line from home to the last fix
+    for k = 1, shown * 3, 3 do
+      local bx, by, c = list[k], list[k + 1], list[k + 2]
+      lcd.drawLine(ax, ay, bx, by, SOLID, c)
+      lcd.drawLine(ax + 1, ay, bx + 1, by, SOLID, c)
+      lcd.drawLine(ax, ay + 1, bx, by + 1, SOLID, c)
+      ax, ay = bx, by
+    end
   end
   lcd.drawRectangle(v.hx - 5, v.hy - 5, 11, 11, HEAD)
   lcd.drawText(v.hx + 9, v.hy - 7, "H", SMLSIZE + HEAD)
-  if done then pin(v.lx, v.ly, ORANGE)
-  elseif shown > 0 then pin(dots[shown * 3 - 2], dots[shown * 3 - 1], ORANGE) end
+  if done or TR_DOTS then pin(v.lx, v.ly, ORANGE)
+  elseif shown > 0 then pin(list[shown * 3 - 2], list[shown * 3 - 1], ORANGE) end
   local nx, ny = x0 + 2, top + 2
   if lcd.drawFilledTriangle then lcd.drawFilledTriangle(nx + 5, ny, nx, ny + 10, nx + 10, ny + 10, LABEL)
   else lcd.drawFilledRectangle(nx + 3, ny, 5, 10, LABEL) end
