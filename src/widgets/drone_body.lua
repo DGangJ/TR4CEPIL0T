@@ -1,10 +1,11 @@
 -- ---------------------------------------------------------------- DRONE page: pixel quad that follows the sticks
 -- A small 3D quad (plate, arms, battery, motors, spinning props) seen from behind and above, drawn on a dot grid.
--- Angle style: full roll = 90 degrees to each side; full pitch shows the quad face on to the camera
--- (stick forward, nose down: bottom view; stick back, nose up: top view); full yaw = 90 degrees.
+-- Angle style: full roll = 90 degrees to each side;
+-- stick forward: a 60 degree dive; stick back, nose up: top view; full yaw = 90 degrees.
 -- Everything returns to level when the sticks centre (option Acro: rate mode instead). Throttle lifts the quad over its shadow and spins the
 -- props faster. No images: every frame is a few dozen projected points.
 local DR_ROLL, DR_YAW = 90, 90                    -- degrees at full stick
+local DR_DIVE = 60                                -- nose down at full forward pitch (still reads as flying forward)
 -- Acro option: the sticks set rotation rates instead (free flips, rolls and spins), level again when centred
 local DR_RATE_RP, DR_RATE_Y = 420, 300           -- degrees per second at full stick (roll and pitch, yaw)
 local DR_DEAD = 0.04                              -- stick dead band around the centre
@@ -170,7 +171,7 @@ local function refresh(widget, event, touchState)
     local function rate(v) return (math.abs(v) < DR_DEAD) and 0 or v * (0.35 + 0.65 * v * v) end
     widget.r = wrap(widget.r + rate(ail) * DR_RATE_RP * dt)
     widget.p = wrap(widget.p - rate(ele) * DR_RATE_RP * dt)  -- stick forward: nose down
-    widget.y = wrap(widget.y + rate(rud) * DR_RATE_Y * dt)
+    widget.y = wrap(widget.y - rate(rud) * DR_RATE_Y * dt)   -- stick right: nose turns right
     if math.abs(ail) < DR_DEAD and math.abs(ele) < DR_DEAD and math.abs(rud) < DR_DEAD then
       widget.idle = (widget.idle or 0) + dt * 100
       if widget.idle > DR_HOLD then                          -- sticks centred: level out and face forward
@@ -180,11 +181,10 @@ local function refresh(widget, event, touchState)
       widget.idle = 0
     end
   else
-    local cam = math.deg(DR_CAM)
-    local pt = (ele > 0) and (-ele * (90 + cam)) or (-ele * (90 - cam))
+    local pt = (ele > 0) and (-ele * DR_DIVE) or (-ele * (90 - math.deg(DR_CAM)))
     widget.r = ease(wrap(widget.r), ail * DR_ROLL)
     widget.p = ease(wrap(widget.p), pt)
-    widget.y = ease(wrap(widget.y), rud * DR_YAW)
+    widget.y = ease(wrap(widget.y), -rud * DR_YAW)
   end
   widget.t = ease(widget.t, thr)
   widget.spin = widget.spin + 0.35 + (thr + 1) * 0.6
@@ -193,17 +193,15 @@ local function refresh(widget, event, touchState)
   local by = z.y + z.h - gs - 8
   gimbal(z.x + 12, by, gs, rud, thr)
   gimbal(z.x + z.w - 12 - gs, by, gs, ail, ele)
-  local cols = { { "ROLL", widget.r }, { "PITCH", widget.p }, { "YAW", widget.y } }
+  -- exact stick positions (-100 .. 100, like the radio's own outputs), not the quad's angles
+  local cols = { { "ROLL", ail }, { "PITCH", ele }, { "YAW", rud }, { "THR", thr } }
   local cw = math.floor((z.w - 2 * gs - 60) / 4)
   local x = z.x + 24 + gs
-  local cp = (z.w >= 400) and 3 or 2
   for _, c in ipairs(cols) do
     lcd.drawText(x, by, c[1], SMLSIZE + LABEL)
-    lcd.drawText(x, by + lh + 4, string.format("%d", math.floor(c[2] + 0.5)), MIDSIZE + VALUE)
+    lcd.drawText(x, by + lh + 4, string.format("%d", math.floor(c[2] * 100 + 0.5)), MIDSIZE + ((c[1] == "THR") and HEAD or VALUE))
     x = x + cw
   end
-  lcd.drawText(x, by, "THR", SMLSIZE + LABEL)
-  lcd.drawText(x, by + lh + 4, string.format("%d%%", math.floor((thr + 1) * 50 + 0.5)), MIDSIZE + HEAD)
   -- centre: the quad
   local top, bot = sepY + 6, by - 8
   local size = math.floor(math.min(z.w * 0.2, (bot - top) * 0.36))
