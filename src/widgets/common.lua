@@ -150,7 +150,9 @@ local function stick(name)
 end
 
 -- telemetry value + whether it is still arriving
+local SIMTEL = nil   -- test mode hook: set by the TRACE module when simtest.txt is on the SD card
 local function readTel(name)
+  if SIMTEL then return SIMTEL(name) end
   if getSourceValue then
     local v, cur = getSourceValue(name)
     if v == nil then return nil, false end

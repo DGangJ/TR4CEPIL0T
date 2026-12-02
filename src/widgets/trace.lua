@@ -49,6 +49,69 @@ end
 -- One step uses at most TR_STEP units (~1-2.5k instructions). The first step runs while usage < 80 %,
 -- more steps while usage < 60 %.
 local TR_USAGE, TR_USAGE1, TR_STEP = 60, 80, 8
+
+-- ---------------------------------------------------------------- test mode (no drone needed)
+-- Put <widget folder>/simtest.txt on the SD card with one word: "lost" (telemetry lost while armed =
+-- crash finder) or "disarm" (normal landing = summary), optionally followed by "lat,lon" for home.
+-- The widget then fakes the telemetry: 15 s disarmed on the ground, 60 s armed flight around home,
+-- then the chosen ending. The file is rewritten to "done" so the next radio start shows the saved track.
+local SIM_FILE = "/WIDGETS/SQTRAIL/simtest.txt"
+local SIM_GROUND, SIM_FLY = 1500, 6000          -- 10 ms ticks
+local function simInit()
+  local ok, f = pcall(io.open, SIM_FILE, "r")
+  if not ok or not f then return end
+  local txt = io.read(f, 120) or ""
+  io.close(f)
+  local mode = string.match(string.lower(txt), "(%a+)")
+  if mode ~= "lost" and mode ~= "disarm" then return end
+  local lat, lon = string.match(txt, "([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+  lat, lon = tonumber(lat), tonumber(lon)
+  if not (lat and lon) then
+    local ok2, g = pcall(io.open, "/WIDGETS/SQTRAIL/lastgps.txt", "r")
+    if ok2 and g then
+      local t = io.read(g, 120) or ""
+      io.close(g)
+      lat, lon = string.match(t, "([%-%d%.]+),([%-%d%.]+)")
+      lat, lon = tonumber(lat), tonumber(lon)
+    end
+  end
+  if not (lat and lon) or (lat == 0 and lon == 0) then lat, lon = 38.736946, -9.142685 end
+  local t0, done, last = nil, false, {}
+  local mLat = 1 / 111320
+  local mLon = 1 / (111320 * math.cos(math.rad(lat)))
+  SIMTEL = function(name)
+    local now = getTime()
+    t0 = t0 or now
+    local t = now - t0
+    local fly = t >= SIM_GROUND and t < SIM_GROUND + SIM_FLY
+    local ended = t >= SIM_GROUND + SIM_FLY
+    if ended and not done then
+      done = true
+      local okw, w = pcall(io.open, SIM_FILE, "w")
+      if okw and w then io.write(w, "done\n"); io.close(w) end
+    end
+    if ended and mode == "lost" then                -- link gone: last values, no longer current
+      if last[name] == nil then return nil, false end
+      return last[name], false
+    end
+    local s = fly and (t - SIM_GROUND) / SIM_FLY or (ended and 1 or 0)
+    local v
+    if name == "GPS" then
+      local a = 2 * math.pi * s
+      local e = 220 * math.sin(a) + 140 * s          -- metres east / north of home
+      local n = 130 * (1 - math.cos(a)) + 90 * s + 40 * math.sin(3 * a)
+      v = { lat = lat + n * mLat, lon = lon + e * mLon }
+    elseif name == "FM" then v = fly and "ACRO" or "ACRO*"
+    elseif name == "RQly" then v = math.floor(100 - (mode == "lost" and 45 or 10) * s)
+    elseif name == "1RSS" then v = math.floor(-55 - (mode == "lost" and 40 or 15) * s)
+    elseif name == "RxBt" then v = math.floor((16.6 - 1.8 * s) * 10) / 10
+    elseif name == "Sats" then v = 14
+    else return nil, false end
+    last[name] = v
+    return v, true
+  end
+end
+simInit()
 local function trWork(tr, units)
   local jobs = tr.jobs
   local gu = getUsage
