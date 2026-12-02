@@ -108,19 +108,13 @@ substituted. A Lua balance check runs on every build.
 
 ## Roadmap (ideas for future development)
 
-**Next: v1.2 — GPS track and crash finder** (approved 2026-11-20, to start the week of 2026-11-23)
-- Record the GPS position while armed (every ~1 s or ~10 m; ring buffer of 200-300 points) and save the track
-  to the SD card next to `lastgps.txt`, so it survives a restart.
-- On every disarm (normal landing) and on telemetry loss, the GPS block opens the **TRACE view**: dotted path
-  scaled to fit, orange pin on the last fix, north marker. After a normal
-  disarm it doubles as a flight summary (flight time, distance flown, max distance from home); after a loss it is
-  the crash finder (pin, coordinates, distance/bearing from home). The name TR4CEPIL0T comes from this "trace".
-- "Home" = first fix after arming; show distance and bearing from home to the last position (e.g. `LAST 240 M NE`).
-- QR code with the last coordinates (opens a map on the phone): EdgeTX 2.11+ LVGL, Ethos `lcd.renderQrCode`.
-- Targets: TX15 pack, Global EdgeTX packs and the Ethos version. No map tiles (not available on the radio).
-- Checks: memory and CPU on 480x272 / 320x240 radios, GPS update rate over CRSF, behaviour without GPS.
+**Done: v1.2 — TR4CE Finder (GPS track and crash finder)**, released 2026-12. Its own widget `TPTrace`
+(`src/widgets/trace_body.lua` + `trace.lua`): last 3 tracks on the SD card, live map, summary, crash finder with an
+own Lua QR encoder (version 3, ECC L). All heavy work runs as small jobs guided by `getUsage()` so the end of a
+flight never hits the CPU limit. `simtest.txt` test mode (`src/widgets/simtel.lua`). Ethos port still to do.
 
-**Then: TPDrone — pixel drone page** (alternative to TPTrails; feasibility checked 2026-11-20)
+**Next: v1.3 — TPDrone, pixel drone page** (draft in `src/widgets/drone_body.lua`, built only when a variant sets
+`widgets.drone`; angle mode by default, `Acro` option with rates; for a sim model the top bar will show sim info)
 - Same top bar and bottom line as TPTrails (flight mode, GPS/TRACE, time and timers); the middle shows a pixel quad
   seen from above instead of the stick trails.
 - Motion: yaw turns the quad, roll / pitch tilt it (arms foreshortened), throttle scales it and moves its shadow;

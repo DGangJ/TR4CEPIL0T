@@ -210,13 +210,13 @@ local function refresh(widget, event, touchState)
         -- 2 positions: only the top and bottom dots
         local pos = (v < 0) and 1 or 3
         for _, p in ipairs({ 1, 3 }) do
-          lcd.drawFilledRectangle(dx, y + (p - 1) * dp, dp - 1, dp - 1, (p == pos) and HEAD or SEP)
+          lcd.drawFilledRectangle(dx, y + (p - 1) * dp, dp - 1, dp - 1, (p == pos) and HEAD or ((DESIGN >= 2) and SWTRACK or SEP))
         end
       else
         local pos = 2
         if v < -300 then pos = 1 elseif v > 300 then pos = 3 end
         for p = 1, 3 do
-          lcd.drawFilledRectangle(dx, y + (p - 1) * dp, dp - 1, dp - 1, (p == pos) and HEAD or SEP)
+          lcd.drawFilledRectangle(dx, y + (p - 1) * dp, dp - 1, dp - 1, (p == pos) and HEAD or ((DESIGN >= 2) and SWTRACK or SEP))
         end
       end
       if c == perRow - 1 or i == #widget.sw then y = y + 3 * dp + 6 end

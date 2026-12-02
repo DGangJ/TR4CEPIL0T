@@ -16,7 +16,7 @@ local function setup(widget, options)
   widget.n = n
   local r, g, b = rgbOf(options.TrailCol or TRAIL_DEFAULT)
   widget.shades = makeShades(n, r, g, b)
-  widget.headCol = headOf(r, g, b)
+  widget.headCol = HEAD                 -- the stick dot stays ice white; only the trail takes the colour
   widget.hx, widget.hy = {}, {}
   widget.head, widget.count, widget.last = 0, 0, 0
   widget.mem = widget.mem or {}
@@ -162,15 +162,18 @@ local function drawGps(widget, z, ly, vy, g, lh, live, lostNow, disarmed, compac
     local sw = lcd.sizeText("SATS", SMLSIZE) or 24
     local x = cx - math.floor((nw + 8 + sw) / 2)
     lcd.drawText(x, ly, "GPS", SMLSIZE + LABEL)
-    dotText(n, x, vy, g, math.max(2, g - 1), ORANGE)
+    -- design 2: satellites are a normal value (white, amber below 6), the accent stays for brand and tags
+    local scol = ORANGE
+    if DESIGN >= 2 then scol = ((sats or 0) < 6) and AMBER or VALUE end
+    dotText(n, x, vy, g, math.max(2, g - 1), scol)
     lcd.drawText(x + nw + 8, vy + 5 * g - lh, "SATS", SMLSIZE + LABEL)
   elseif not live and p.lat then
-    coords(p.fromFile and "GPS  SAVED" or "GPS  LAST", LABEL, DIMVAL, p.lat, p.lon)
+    coords(p.fromFile and "GPS  SAVED" or "GPS  LAST", LABEL, (DESIGN >= 2) and STALE or DIMVAL, p.lat, p.lon)
   elseif lostNow then
     local t = "LOST"
     local x = cx - math.floor(dotWidth(t, g) / 2)
     lcd.drawText(x, ly, "TELEMETRY", SMLSIZE + LABEL)
-    if not blinkOff then dotText(t, x, vy, g, math.max(2, g - 1), RED) end
+    alarmText(t, x, vy, g, math.max(2, g - 1), blinkOff)
   else
     local t = "NO GPS"
     local x = cx - math.floor(dotWidth(t, 4) / 2)
@@ -251,13 +254,18 @@ local function refresh(widget, event, touchState)
   local vy = z.y + z.h - 5 * bg - 10
   local ly = vy - lh - 3
 
-  local fm, disarmed = flightMode()
+  local fm, disarmed, fromFm = flightMode()
   local fcol = disarmed and LABEL or HEAD
   local fsafe = string.find(fm, "!", 1, true) ~= nil or fm == "FS" or fm == "RTH"
   if fsafe then fcol = RED end
   while #fm > 1 and dotWidth(fm, bg) > math.floor(z.w * 0.30) do fm = string.sub(fm, 1, #fm - 1) end
   lcd.drawText(z.x + 18, ly, disarmed and "MODE  DISARMED" or "MODE", SMLSIZE + LABEL)
-  if not (fsafe and blinkOff) then dotText(fm, z.x + 18, vy, bg, bd, fcol) end
+  if DESIGN >= 2 and fromFm and not disarmed then
+    -- armed (Betaflight FM sensor without "*"): accent tag next to the label
+    lcd.drawText(z.x + 18 + (lcd.sizeText("MODE", SMLSIZE) or 30) + 10, ly, "ARMED", SMLSIZE + ORANGE)
+  end
+  if fsafe then alarmText(fm, z.x + 18, vy, bg, bd, blinkOff)
+  else dotText(fm, z.x + 18, vy, bg, bd, fcol) end
 
   -- centre: GPS (or the telemetry lost warning when there is no GPS)
   local lostNow = (o.Lost or o.Alerts) == 1 and (not live) and hadTel

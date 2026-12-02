@@ -1,3 +1,8 @@
+-- design generation: 1 = v1.1 look, 2 = audit revisions of 2026-11 (alarm blocks, readable stale values,
+-- ARMED tag, switch tracks). Set by build_all.py from the variant ("design" key); DATE_DM = day.month date.
+local DESIGN = 1
+local DATE_DM = false
+
 local function clamp(v, a, b) if v < a then return a elseif v > b then return b end return v end
 
 -- ---------------------------------------------------------------- colours
@@ -13,18 +18,26 @@ local HEAD     = lcd.RGB(210, 240, 245)
 local CENTER   = lcd.RGB(45, 55, 60)
 local GRID     = lcd.RGB(24, 30, 33)
 local SEP      = lcd.RGB(35, 42, 46)
+local STALE    = lcd.RGB(100, 114, 120)  -- design 2: last known values after telemetry loss (4.2:1 on black)
+local SWTRACK  = lcd.RGB(60, 72, 78)     -- design 2: inactive switch positions (2.2:1, visible track)
 
 -- default trail colour (cyan) and conversion of an EdgeTX colour to R, G, B
 local TRAIL_DEFAULT = lcd.RGB(130, 200, 210)
 -- EdgeTX stores colours as RGB565 in the upper half of the value (bits 17-32)
+-- r, g, b of a COLOR widget option. EdgeTX versions pass it in different forms: RGB565 in the high 16 bits
+-- (lcd.RGB style flags) or plain RGB888 (0xRRGGBB, EdgeTX 2.11 colour picker). Each reading is checked by
+-- encoding it again with lcd.RGB; when neither matches, a value whose high half is small is read as RGB888.
 local function rgbOf(c)
   if type(c) ~= "number" then return 130, 200, 210 end
+  local r8, g8, b8 = math.floor(c / 65536) % 256, math.floor(c / 256) % 256, c % 256
   local v = math.floor(c / 65536) % 65536
-  if v == 0 and c > 0 and c < 65536 then v = c end    -- safety: value already in RGB565
-  local r = math.floor(v / 2048) % 32
-  local g = math.floor(v / 32) % 64
-  local b = v % 32
-  return math.floor(r * 255 / 31 + 0.5), math.floor(g * 255 / 63 + 0.5), math.floor(b * 255 / 31 + 0.5)
+  local r5 = math.floor(math.floor(v / 2048) % 32 * 255 / 31 + 0.5)
+  local g6 = math.floor(math.floor(v / 32) % 64 * 255 / 63 + 0.5)
+  local b5 = math.floor(v % 32 * 255 / 31 + 0.5)
+  if v ~= 0 and lcd.RGB(r5, g6, b5) == c then return r5, g6, b5 end
+  if lcd.RGB(r8, g8, b8) == c then return r8, g8, b8 end
+  if c < 16777216 or v < 256 then return r8, g8, b8 end
+  return r5, g6, b5
 end
 
 -- trail shades, from newest (1) to oldest (n), based on colour r, g, b
@@ -37,11 +50,6 @@ local function makeShades(n, r, g, b)
     t[i] = lcd.RGB(math.floor(14 + (r - 14) * k), math.floor(16 + (g - 16) * k), math.floor(18 + (b - 18) * k))
   end
   return t
-end
-
--- current position colour: the trail colour lightened towards white
-local function headOf(r, g, b)
-  return lcd.RGB(math.floor(r + (255 - r) * 0.55), math.floor(g + (255 - g) * 0.55), math.floor(b + (255 - b) * 0.55))
 end
 
 -- ---------------------------------------------------------------- 3x5 dot-matrix font
@@ -85,18 +93,45 @@ for ch, rows in pairs(RAW) do
 end
 local SPACE = GLYPH[" "]
 
+-- width in pixels of a dot-matrix string (remembered per string and pitch; the cache is reset when it grows)
+local WIDTHS, NWIDTHS = {}, 0
 local function dotWidth(s, g)
-  local w = 0
+  local key = s .. "|" .. g
+  local w = WIDTHS[key]
+  if w then return w end
+  w = 0
   for i = 1, #s do w = w + ((GLYPH[string.sub(s, i, i)] or SPACE).w + 1) * g end
-  return math.max(0, w - g)
+  w = math.max(0, w - g)
+  if NWIDTHS > 200 then WIDTHS, NWIDTHS = {}, 0 end
+  WIDTHS[key], NWIDTHS = w, NWIDTHS + 1
+  return w
 end
 
+-- glyph dot offsets already multiplied by the pitch, cached per pitch: fewer Lua instructions per dot
+-- (at most SCALE_NEW new glyphs per refresh, so the first frames do not cost more than the others)
+local SCALED = {}
+local SCALE_NEW = 6
 local function dotText(s, x, y, g, d, col)
+  local sc = SCALED[g]
+  if not sc then sc = {}; SCALED[g] = sc end
+  local fr = lcd.drawFilledRectangle
   local cx = x
   for i = 1, #s do
-    local c = GLYPH[string.sub(s, i, i)] or SPACE
-    local p = c.pts
-    for k = 1, #p, 2 do lcd.drawFilledRectangle(cx + p[k] * g, y + p[k + 1] * g, d, d, col) end
+    local ch = string.sub(s, i, i)
+    local c = GLYPH[ch] or SPACE
+    local p = sc[ch]
+    if not p and SCALE_NEW > 0 then
+      SCALE_NEW = SCALE_NEW - 1
+      p = {}
+      for k = 1, #c.pts do p[k] = c.pts[k] * g end
+      sc[ch] = p
+    end
+    if p then
+      for k = 1, #p, 2 do fr(cx + p[k], y + p[k + 1], d, d, col) end
+    else
+      local q = c.pts
+      for k = 1, #q, 2 do fr(cx + q[k] * g, y + q[k + 1] * g, d, d, col) end
+    end
     cx = cx + (c.w + 1) * g
   end
 end
@@ -116,7 +151,9 @@ local function stick(name)
 end
 
 -- telemetry value + whether it is still arriving
+local SIMTEL = nil   -- test mode hook: set by the TRACE module when simtest.txt is on the SD card
 local function readTel(name)
+  if SIMTEL then return SIMTEL(name) end
   if getSourceValue then
     local v, cur = getSourceValue(name)
     if v == nil then return nil, false end
@@ -126,6 +163,7 @@ local function readTel(name)
   if v == nil or v == 0 then return nil, false end
   return v, true
 end
+--@SIMTEL@
 
 local battMin, battMax
 local function txBattPct()
@@ -186,6 +224,7 @@ end
 local function dateText()
   local dt = getDateTime and getDateTime()
   if not dt then return "--.--" end
+  if DATE_DM then return string.format("%02d.%02d", dt.day, dt.mon) end
   return string.format("%02d.%02d", dt.mon, dt.day)
 end
 
@@ -222,6 +261,27 @@ local function battCol(cell)
   return VALUE
 end
 
+-- radio battery colour (design 2 adds an amber step before red)
+local function txCol(pct, chg)
+  if chg then return VALUE end
+  if pct < 30 then return RED end
+  if DESIGN >= 2 and pct < 40 then return AMBER end
+  return VALUE
+end
+
+-- critical value. Design 1: red dots, hidden while blinking. Design 2: always readable; a red block with
+-- black dots that blinks off to plain red dots, so an alarm differs from the orange accent by shape, not hue.
+local function alarmText(s, x, y, g, d, blinkOff)
+  if DESIGN < 2 then
+    if not blinkOff then dotText(s, x, y, g, d, RED) end
+    return
+  end
+  if blinkOff then dotText(s, x, y, g, d, RED); return end
+  local p = math.max(2, g - 1)
+  lcd.drawFilledRectangle(x - p, y - p, dotWidth(s, g) + 2 * p, 5 * g + 2 * p, RED)
+  dotText(s, x, y, g, g, BG)          -- solid strokes: black dots read badly on red at this size
+end
+
 -- label + dot value; right = right-align at x. blinkOff = do not draw the value
 local function item(x, y, lh, label, val, g, d, col, right, blinkOff)
   local w = dotWidth(val, g)
@@ -229,7 +289,8 @@ local function item(x, y, lh, label, val, g, d, col, right, blinkOff)
   local vx, lx = x, x
   if right then vx, lx = x - w, x - lw end
   lcd.drawText(lx, y, label, SMLSIZE + LABEL)
-  if not blinkOff then dotText(val, vx, y + lh + 3, g, d, col) end
+  if col == RED then alarmText(val, vx, y + lh + 3, g, d, blinkOff)
+  elseif not blinkOff then dotText(val, vx, y + lh + 3, g, d, col) end
 end
 
 -- ---------------------------------------------------------------- top bar (shared)
@@ -279,7 +340,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   -- LQ
   local v, col, alert
   if live then v, col = string.format("%d", math.floor(lq)), lqCol(lq)
-  elseif showMem then v, col = string.format("%d", math.floor(mem.lq or 0)), DIMVAL
+  elseif showMem then v, col = string.format("%d", math.floor(mem.lq or 0)), (DESIGN >= 2) and STALE or DIMVAL
   else v, col = "--", DIMVAL end
   alert = live and col == RED
   item(z.x + math.floor(z.w * P[1]), ty, lh, compact and "LQ" or "LQ %", v, tg, td, col, false, alert and blinkOff)
@@ -288,7 +349,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local r = live and rssi or (showMem and mem.rssi) or nil
   if type(r) == "number" and r ~= 0 then
     v = string.format("%d", math.floor(r))
-    col = live and rssiCol(r) or DIMVAL
+    col = live and rssiCol(r) or ((DESIGN >= 2) and STALE or DIMVAL)
   else v, col = "--", DIMVAL end
   alert = live and col == RED
   item(z.x + math.floor(z.w * P[2]), ty, lh, compact and "RSSI" or "RSSI DBM", v, tg, td, col, false, alert and blinkOff)
@@ -297,7 +358,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local b = live and bat or (showMem and mem.bat) or nil
   if type(b) == "number" and b > 0 then
     v = string.format("%.1fV", b)
-    col = DIMVAL
+    col = (DESIGN >= 2 and not live) and STALE or DIMVAL
     if live and mem.cells then col = battCol(b / mem.cells) end
   else v, col = "--", DIMVAL end
   alert = live and col == RED
@@ -308,7 +369,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
   local pct, tv = txBattPct()
   if pct then
     local chg = charging(tv)
-    col = (pct < 30 and not chg) and RED or VALUE
+    col = txCol(pct, chg)
     local ptxt = string.format("%d", pct)
     item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "USB CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
          pct < 30 and not chg and blinkOff)
@@ -327,6 +388,7 @@ end
 
 -- per-frame values: grid, dot, small font height and alert blinking
 local function frameSetup(z, o)
+  SCALE_NEW = 6
   -- dot pitch from the screen size: 480x320 -> 6, 480x272 -> 5, 320x240 -> 5, 800x480 -> 8 (capped)
   local g = math.min(8, math.max(3, math.floor(math.min(z.w, z.h) / 48)))
   local d = math.max(2, g - 2)
