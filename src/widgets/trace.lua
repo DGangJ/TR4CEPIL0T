@@ -9,9 +9,8 @@
 -- Everything heavy (saving / loading the track, projecting it on the map, encoding the QR code) is split
 -- into small jobs that run a few at a time on each refresh() / background() call (trWork), and drawing
 -- only walks precomputed arrays.
-local TRACK_FILE = "/WIDGETS/SQTRAIL/track.txt"
 local TR_MAX = 300          -- points kept; when full, every second point is dropped and the interval doubles
-local TR_DRAW = 80          -- at most this many path dots drawn per frame
+local TR_DRAW = 100         -- at most this many path segments drawn per frame
 local TR_EVERY = 100        -- 10 ms ticks between points (1 s)
 local TR_MIN_M = 10         -- minimum movement between points (metres)
 local TR_RESUME = 3000      -- telemetry back within 30 s while still armed: same flight
@@ -50,68 +49,6 @@ end
 -- more steps while usage < 60 %.
 local TR_USAGE, TR_USAGE1, TR_STEP = 60, 80, 8
 
--- ---------------------------------------------------------------- test mode (no drone needed)
--- Put <widget folder>/simtest.txt on the SD card with one word: "lost" (telemetry lost while armed =
--- crash finder) or "disarm" (normal landing = summary), optionally followed by "lat,lon" for home.
--- The widget then fakes the telemetry: 15 s disarmed on the ground, 60 s armed flight around home,
--- then the chosen ending. The file is rewritten to "done" so the next radio start shows the saved track.
-local SIM_FILE = "/WIDGETS/SQTRAIL/simtest.txt"
-local SIM_GROUND, SIM_FLY = 1500, 6000          -- 10 ms ticks
-local function simInit()
-  local ok, f = pcall(io.open, SIM_FILE, "r")
-  if not ok or not f then return end
-  local txt = io.read(f, 120) or ""
-  io.close(f)
-  local mode = string.match(string.lower(txt), "(%a+)")
-  if mode ~= "lost" and mode ~= "disarm" then return end
-  local lat, lon = string.match(txt, "([%-%d%.]+)%s*,%s*([%-%d%.]+)")
-  lat, lon = tonumber(lat), tonumber(lon)
-  if not (lat and lon) then
-    local ok2, g = pcall(io.open, "/WIDGETS/SQTRAIL/lastgps.txt", "r")
-    if ok2 and g then
-      local t = io.read(g, 120) or ""
-      io.close(g)
-      lat, lon = string.match(t, "([%-%d%.]+),([%-%d%.]+)")
-      lat, lon = tonumber(lat), tonumber(lon)
-    end
-  end
-  if not (lat and lon) or (lat == 0 and lon == 0) then lat, lon = 38.736946, -9.142685 end
-  local t0, done, last = nil, false, {}
-  local mLat = 1 / 111320
-  local mLon = 1 / (111320 * math.cos(math.rad(lat)))
-  SIMTEL = function(name)
-    local now = getTime()
-    t0 = t0 or now
-    local t = now - t0
-    local fly = t >= SIM_GROUND and t < SIM_GROUND + SIM_FLY
-    local ended = t >= SIM_GROUND + SIM_FLY
-    if ended and not done then
-      done = true
-      local okw, w = pcall(io.open, SIM_FILE, "w")
-      if okw and w then io.write(w, "done\n"); io.close(w) end
-    end
-    if ended and mode == "lost" then                -- link gone: last values, no longer current
-      if last[name] == nil then return nil, false end
-      return last[name], false
-    end
-    local s = fly and (t - SIM_GROUND) / SIM_FLY or (ended and 1 or 0)
-    local v
-    if name == "GPS" then
-      local a = 2 * math.pi * s
-      local e = 220 * math.sin(a) + 140 * s          -- metres east / north of home
-      local n = 130 * (1 - math.cos(a)) + 90 * s + 40 * math.sin(3 * a)
-      v = { lat = lat + n * mLat, lon = lon + e * mLon }
-    elseif name == "FM" then v = fly and "ACRO" or "ACRO*"
-    elseif name == "RQly" then v = math.floor(100 - (mode == "lost" and 45 or 10) * s)
-    elseif name == "1RSS" then v = math.floor(-55 - (mode == "lost" and 40 or 15) * s)
-    elseif name == "RxBt" then v = math.floor((16.6 - 1.8 * s) * 10) / 10
-    elseif name == "Sats" then v = 14
-    else return nil, false end
-    last[name] = v
-    return v, true
-  end
-end
-simInit()
 local function trWork(tr, units)
   local jobs = tr.jobs
   local gu = getUsage
@@ -373,7 +310,7 @@ local function projectJob(tr, j, units)
     j.shade = {}
     for k = 1, 8 do
       local t = (k / 8) ^ 1.6
-      j.shade[k] = lcd.RGB(math.floor(25 + 105 * t), math.floor(25 + 175 * t), math.floor(25 + 185 * t))
+      j.shade[k] = lcd.RGB(math.floor(45 + 85 * t), math.floor(60 + 140 * t), math.floor(70 + 140 * t))
     end
     j.dots, j.di, j.step = {}, 2, math.max(1, math.ceil((n - 1) / TR_DRAW))
     return false, used + 3
@@ -381,9 +318,9 @@ local function projectJob(tr, j, units)
   local dots = j.dots
   while j.di <= n and used < units do
     local i = j.di
-    dots[#dots + 1] = j.px[i] - 1; dots[#dots + 1] = j.py[i] - 1
+    dots[#dots + 1] = j.px[i]; dots[#dots + 1] = j.py[i]
     dots[#dots + 1] = j.shade[math.max(1, math.ceil((i - 1) / (n - 1) * 8))]
-    j.di = i + j.step
+    j.di = (i < n and i + j.step > n) and n or (i + j.step)   -- the last fix is always in the list
     used = used + 0.25
   end
   if j.di <= n then return false, used end
@@ -404,18 +341,51 @@ local function projectJob(tr, j, units)
   return true, used + 20
 end
 
--- ---------------------------------------------------------------- saving / loading (jobs)
+-- ---------------------------------------------------------------- saved flights (3 slots on the SD card)
+-- <widget folder>/track1.txt .. track3.txt. Header: T,<summary|lost>,secs,dist,maxd,home lat,home lon,seq,stamp
+-- The newest flight (highest seq) is shown after a radio start; a tap in full screen shows the older ones.
+local TR_SLOTS = 3
+local SL = { seq = {}, stamp = {}, order = {}, k = 0, scanned = false }
+local function trFile(k) return "/WIDGETS/SQTRACE/track" .. k .. ".txt" end
+local function slOrder()
+  local o = {}
+  for k = 1, TR_SLOTS do if SL.seq[k] then o[#o + 1] = k end end
+  table.sort(o, function(a, b) return SL.seq[a] > SL.seq[b] end)
+  SL.order = o
+end
+
+local HDR = "^T,(%a+),(%d+),(%d+),(%d+),([%-%d%.]+),([%-%d%.]+),?(%d*),?([^\n]*)"
+-- reads the header of one slot per call (radio start)
+local function slScanStep()
+  SL.k = SL.k + 1
+  local k = SL.k
+  local ok, f = pcall(io.open, trFile(k), "r")
+  if ok and f then
+    local s = io.read(f, 100) or ""
+    io.close(f)
+    local show, _, _, _, _, _, seq, stamp = string.match(s, HDR)
+    if show then SL.seq[k], SL.stamp[k] = tonumber(seq) or 0, stamp end
+  end
+  if k >= TR_SLOTS then SL.scanned = true; slOrder() end
+end
+
 local function trNew()
   return { lat = {}, lon = {}, n = 0, every = TR_EVERY, t = -TR_EVERY, dist = 0, maxd = 0 }
 end
 
+local function trStamp()
+  local dt = getDateTime and getDateTime()
+  if not dt then return "" end
+  return string.format("%04d-%02d-%02d %02d:%02d", dt.year, dt.mon, dt.day, dt.hour, dt.min)
+end
+
 local function saveJob(tr, j, units)
   local first = not j.i
-  local ok, f = pcall(io.open, TRACK_FILE, first and "w" or "a")
+  local ok, f = pcall(io.open, trFile(tr.slot), first and "w" or "a")
   if not ok or not f then return true, 1 end
   if first then
-    io.write(f, string.format("T,%s,%d,%d,%d,%.6f,%.6f\n", tr.show or "summary", math.floor(tr.secs or 0),
-      math.floor(tr.dist), math.floor(tr.maxd), tr.home[1], tr.home[2]))
+    io.write(f, string.format("T,%s,%d,%d,%d,%.6f,%.6f,%d,%s\n", tr.show or "summary", math.floor(tr.secs or 0),
+      math.floor(tr.dist), math.floor(tr.maxd), tr.home[1], tr.home[2], tr.seq, tr.stamp or ""))
     j.i = 1
   end
   local parts = {}
@@ -427,12 +397,12 @@ local function saveJob(tr, j, units)
   return j.i > tr.n, 2 * #parts + 4
 end
 
--- after a restart: show the saved track only if the last flight ended with a telemetry loss
+-- loads saved slot j.slot in 512 byte pieces, then queues the map and the QR code
 local function loadJob(tr, j, units)
   if not j.started then
     j.started, j.pos, j.rest = true, 0, ""
   end
-  local ok, f = pcall(io.open, TRACK_FILE, "r")
+  local ok, f = pcall(io.open, trFile(j.slot), "r")
   if not ok or not f then return true, 1 end
   if j.pos > 0 and io.seek then io.seek(f, j.pos) end
   if j.pos > 0 and not io.seek then                     -- no seek: skip what was already read
@@ -443,11 +413,11 @@ local function loadJob(tr, j, units)
   io.close(f)
   if not s or s == "" then
     if tr.n >= 2 and j.ok then
-      tr.show, tr.fromFile = "lost", true
+      tr.fromFile = true
       trJob(tr, projectJob)
       tr.jobs[#tr.jobs + 1] = { fn = qrJob, text = trUrl(tr.lat[tr.n], tr.lon[tr.n]) }
     else
-      tr.n = 0
+      tr.n, tr.show = 0, nil
     end
     return true, 2
   end
@@ -456,11 +426,11 @@ local function loadJob(tr, j, units)
   local used = 2
   for line in string.gmatch(txt, "([^\n]*)\n") do
     if not j.ok then
-      local show, secs, dist, maxd, hlat, hlon = string.match(line, "^T,(%a+),(%d+),(%d+),(%d+),([%-%d%.]+),([%-%d%.]+)")
-      if show ~= "lost" then tr.n = 0; return true, used end
+      local show, secs, dist, maxd, hlat, hlon, seq, stamp = string.match(line, HDR)
+      if not show then tr.n = 0; return true, used end
       j.ok = true
-      tr.secs, tr.dist, tr.maxd = tonumber(secs), tonumber(dist), tonumber(maxd)
-      tr.home = { tonumber(hlat), tonumber(hlon) }
+      tr.show, tr.secs, tr.dist, tr.maxd = show, tonumber(secs), tonumber(dist), tonumber(maxd)
+      tr.home, tr.slot, tr.seq, tr.stamp = { tonumber(hlat), tonumber(hlon) }, j.slot, tonumber(seq) or 0, stamp
     else
       local a, b = string.match(line, "^([%-%d%.]+),([%-%d%.]+)")
       if a and tr.n < TR_MAX then tr.n = tr.n + 1; tr.lat[tr.n], tr.lon[tr.n] = tonumber(a), tonumber(b) end
@@ -469,6 +439,12 @@ local function loadJob(tr, j, units)
   end
   j.rest = string.match(txt, "([^\n]*)$") or ""
   return false, used
+end
+
+local function trShowSlot(widget, idx)
+  local tr = trNew()
+  widget.tr, widget.idx = tr, idx
+  tr.jobs = { { fn = loadJob, slot = SL.order[idx] } }
 end
 
 -- ---------------------------------------------------------------- recording
@@ -493,9 +469,23 @@ local function trAdd(tr, lat, lon, now)
   end
 end
 
--- the flight ended: queue saving, map and QR (each split over several calls)
+-- the flight ended: pick a slot (empty or oldest), queue saving, map and QR (each split over several calls)
 local function trFinish(tr)
+  local slot, maxs = nil, 0
+  for k = 1, TR_SLOTS do
+    if SL.seq[k] then
+      if SL.seq[k] > maxs then maxs = SL.seq[k] end
+    elseif not slot then slot = k end
+  end
+  if not slot then
+    slot = 1
+    for k = 2, TR_SLOTS do if SL.seq[k] < SL.seq[slot] then slot = k end end
+  end
+  tr.slot, tr.seq, tr.stamp = slot, maxs + 1, trStamp()
+  SL.seq[slot], SL.stamp[slot] = tr.seq, tr.stamp
+  slOrder()
   tr.view, tr.qrRuns = nil, nil
+  tr.jobs = {}
   trJob(tr, saveJob)
   trJob(tr, projectJob)
   tr.jobs[#tr.jobs + 1] = { fn = qrJob, text = trUrl(tr.lat[tr.n], tr.lon[tr.n]) }
@@ -503,11 +493,13 @@ end
 
 -- called from refresh and background: arm state from the Betaflight/INAV FM sensor ("*" = disarmed)
 local function trUpdate(widget, bg)
-  local tr = widget.tr
-  if tr == nil then
-    tr = trNew(); widget.tr = tr
-    trJob(tr, loadJob)                                  -- saved crash track, read in small pieces
+  if not SL.scanned then
+    slScanStep()
+    local cur = widget.tr
+    if SL.scanned and SL.order[1] and (not cur or (cur.n == 0 and not cur.armed)) then trShowSlot(widget, 1) end
   end
+  local tr = widget.tr
+  if tr == nil then tr = trNew(); widget.tr = tr; widget.idx = 1 end
   local _, disarmed, fromSensor = flightMode()
   local g, live = readTel("GPS")
   local fix = nil
@@ -516,9 +508,9 @@ local function trUpdate(widget, bg)
   local now = getTime()
   if armed and not tr.armed then
     if tr.show == "lost" and tr.endT and now - tr.endT < TR_RESUME and not tr.fromFile then
-      tr.show, tr.qr = nil, false                       -- link came back while still armed: same flight
+      tr.show = nil                                     -- link came back while still armed: same flight
     else
-      tr = trNew(); widget.tr = tr
+      tr = trNew(); widget.tr, widget.idx = tr, 1       -- new flight: the page starts again
       tr.t0 = now
     end
   end
@@ -544,7 +536,17 @@ local function trWorkFg(widget)
   if tr and tr.jobs and tr.jobs[1] then trWork(tr, getUsage and 1000 or TR_BUDGET) end
 end
 
+-- tap in widget full screen mode: next older saved flight
+local function trTap(widget)
+  local tr = widget.tr
+  if not tr or tr.armed or (tr.jobs and tr.jobs[1]) or #SL.order < 2 then return end
+  trShowSlot(widget, (widget.idx or 1) % #SL.order + 1)
+end
+
 -- ---------------------------------------------------------------- drawing (precomputed data only)
+local TR_ANIM = 250         -- the path draws itself from home to the last fix in 2.5 s
+local TR_LIVE = 500         -- while armed, the live map is projected again every 5 s
+
 local function pin(x, y, col)
   if lcd.drawFilledCircle then lcd.drawFilledCircle(x, y - 13, 7, col)
   else lcd.drawFilledRectangle(x - 6, y - 19, 13, 12, col) end
@@ -566,94 +568,142 @@ local function arrow(x, y, deg, L, col)
   end
 end
 
-local function waiting(x, y)
-  lcd.drawText(x, y, "PREPARING...", SMLSIZE + LABEL)
+local function stampText(st)
+  local y, m, d, hm = string.match(st or "", "^(%d+)-(%d+)-(%d+) (%d+:%d+)")
+  if not y then return "" end
+  return (DATE_DM and (d .. "." .. m) or (m .. "." .. d)) .. "  " .. hm
 end
 
--- full screen QR (tap on the map in widget full screen mode)
-local function drawTraceQr(widget, z, top)
-  local tr = widget.tr
-  local v = tr.view
-  local avail = z.y + z.h - top - 16
-  local px = math.max(2, math.floor(avail / (QR_N + 4)))
-  local size = QR_N * px
-  local qx, qy = z.x + 40, top + math.floor((z.y + z.h - top - size) / 2)
-  if tr.qrRuns then drawQr(tr.qrRuns, qx, qy, px) else waiting(qx, qy) end
-  if not v then return end
-  local x0, y = qx + size + 36, top + 18
-  local cp = (z.w >= 400) and 4 or 3
-  lcd.drawText(x0, y, (tr.show == "lost") and "CRASH FINDER" or "LAST POSITION", SMLSIZE + ((tr.show == "lost") and ORANGE or LABEL)); y = y + 20
-  lcd.drawText(x0, y, "SCAN TO OPEN THE MAP", SMLSIZE + LABEL); y = y + 24
-  lcd.drawText(x0, y, "LAST FIX", SMLSIZE + LABEL); y = y + 15
-  dotText(string.format("%.6f", v.lat), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 4
-  dotText(string.format("%.6f", v.lon), x0, y, cp, cp - 1, ORANGE); y = y + 6 * cp + 10
-  lcd.drawText(x0, y, "FROM HOME", SMLSIZE + LABEL); y = y + 15
-  dotText(v.d .. " " .. v.dir, x0, y, cp + 1, cp, HEAD); y = y + 6 * (cp + 1) + 10
-  lcd.drawText(x0, y, "TAP: BACK TO THE TRACK", SMLSIZE + DIMVAL)
-end
-
--- middle band: track map on the left, summary or crash finder on the right
-local function drawTrace(widget, z, top, bot, grid, blinkOff)
-  local tr = widget.tr
-  local lost = tr.show == "lost"
-  local split = z.x + math.floor(z.w * 0.625)
-  local x0, x1 = z.x + 14, split - 12
-  local box = tr.box
-  if not box or box[1] ~= x0 or box[2] ~= top or box[3] ~= x1 or box[4] ~= bot then
-    tr.box = { x0, top, x1, bot }                       -- map area changed (first frame): project again
-    if box and tr.view then tr.view = nil; trJob(tr, projectJob) end
-  end
-  local tt = tr.fromFile and "TRACE SAVED" or "TRACE"
-  lcd.drawText(x1 - (lcd.sizeText(tt, SMLSIZE) or 40), top, tt, SMLSIZE + ORANGE)
-  lcd.drawLine(split, top, split, bot, DOTTED, SEP)
-  local v = tr.view
-  if not v then waiting(x0 + 6, top + 4); return end
-  if lost then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
+-- map in the box x0..x1 / top..bot; during the animation the pin follows the drawn path
+local function drawMap(tr, v, x0, top, x1, bot, now, lost)
   local dots = v.dots
-  for k = 1, #dots, 3 do lcd.drawFilledRectangle(dots[k], dots[k + 1], 3, 3, dots[k + 2]) end
+  local nd = #dots / 3
+  local shown = nd
+  if v.anim then shown = math.min(nd, math.floor(nd * (now - v.anim) / TR_ANIM)) end
+  local done = shown >= nd
+  if done then v.anim = nil end
+  if lost and done then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
+  local ax, ay = v.hx, v.hy                             -- continuous 2 px line from home to the last fix
+  for k = 1, shown * 3, 3 do
+    local bx, by, c = dots[k], dots[k + 1], dots[k + 2]
+    lcd.drawLine(ax, ay, bx, by, SOLID, c)
+    lcd.drawLine(ax + 1, ay, bx + 1, by, SOLID, c)
+    lcd.drawLine(ax, ay + 1, bx, by + 1, SOLID, c)
+    ax, ay = bx, by
+  end
   lcd.drawRectangle(v.hx - 5, v.hy - 5, 11, 11, HEAD)
   lcd.drawText(v.hx + 9, v.hy - 7, "H", SMLSIZE + HEAD)
-  pin(v.lx, v.ly, ORANGE)
-  -- north marker and scale bar
-  local nx, ny = x0 + 6, top + 4
+  if done then pin(v.lx, v.ly, ORANGE)
+  elseif shown > 0 then pin(dots[shown * 3 - 2], dots[shown * 3 - 1], ORANGE) end
+  local nx, ny = x0 + 2, top + 2
   if lcd.drawFilledTriangle then lcd.drawFilledTriangle(nx + 5, ny, nx, ny + 10, nx + 10, ny + 10, LABEL)
   else lcd.drawFilledRectangle(nx + 3, ny, 5, 10, LABEL) end
   lcd.drawText(nx + 1, ny + 11, "N", SMLSIZE + LABEL)
-  local sx, sy = x0 + 6, bot - 6
+  local sx, sy = x0 + 2, bot - 4
   lcd.drawFilledRectangle(sx, sy, v.sw, 1, LABEL)
   lcd.drawFilledRectangle(sx, sy - 3, 1, 4, LABEL)
   lcd.drawFilledRectangle(sx + v.sw - 1, sy - 3, 1, 4, LABEL)
   lcd.drawText(sx + v.sw + 6, sy - 7, v.slabel, SMLSIZE + LABEL)
+  return done
+end
+
+-- label + dot value; returns the next y
+local function field(label, value, x, y, cp, col, lh)
+  lcd.drawText(x, y, label, SMLSIZE + LABEL)
+  y = y + lh + 4
+  dotText(value, x, y, cp, cp - 1, col)
+  return y + 6 * cp + 6
+end
+
+-- the whole TRACE page below the telemetry bar: map on the left, values and QR code on the right,
+-- flight number / date at the bottom
+local function drawPage(widget, z, top, bot, lh, full)
+  local tr = widget.tr
+  local now = getTime()
+  local rw = math.floor(z.w * 0.40)
+  local split = z.x + z.w - rw
+  local x0, x1 = z.x + 12, split - 10
+  local px0, pw = split + 12, rw - 20
+  local box = tr.box
+  if not box or box[1] ~= x0 or box[2] ~= top or box[3] ~= x1 or box[4] ~= bot then
+    tr.box = { x0, top, x1, bot }                       -- map area changed: project again
+    if box and tr.view then tr.view = nil; trJob(tr, projectJob) end
+  end
+  lcd.drawLine(split, top, split, bot, DOTTED, SEP)
+  -- bottom line
+  local by = bot + 6
+  local nsl = #SL.order
+  if tr.armed then
+    lcd.drawText(z.x + 12, by, "RECORDING", SMLSIZE + ORANGE)
+  elseif tr.show then
+    local idx = tr.fromFile and (widget.idx or 1) or 1
+    local t = (idx == 1) and "LAST FLIGHT" or "OLDER FLIGHT"
+    if nsl > 1 then t = t .. "  " .. idx .. "/" .. nsl end
+    lcd.drawText(z.x + 12, by, t, SMLSIZE + LABEL)
+    lcd.drawText(z.x + 12 + (lcd.sizeText(t, SMLSIZE) or 80) + 14, by, stampText(tr.stamp), SMLSIZE + VALUE)
+    if full and nsl > 1 then
+      local h = "TAP: OLDER FLIGHT"
+      lcd.drawText(z.x + z.w - 12 - (lcd.sizeText(h, SMLSIZE) or 100), by, h, SMLSIZE + DIMVAL)
+    end
+  end
+  -- live map: projected again every few seconds while armed
+  if tr.armed and tr.n >= 2 and tr.home and tr.box and not (tr.jobs and tr.jobs[1])
+     and (not tr.view or now - (tr.projT or 0) >= TR_LIVE) then
+    tr.projT = now
+    trJob(tr, projectJob)
+  end
+  local v = tr.view
+  local cp = (z.w >= 400) and 4 or 3
+  if not v or tr.n < 2 then
+    local y = top + 4
+    if tr.armed then
+      lcd.drawText(px0, y, "RECORDING", SMLSIZE + ORANGE)
+      lcd.drawText(px0, y + lh + 4, tr.home and "MAP IN A FEW SECONDS" or "WAITING FOR GPS", SMLSIZE + LABEL)
+    elseif SL.scanned and nsl == 0 and not (tr.jobs and tr.jobs[1]) then
+      lcd.drawText(px0, y, "NO FLIGHT YET", SMLSIZE + LABEL)
+      lcd.drawText(px0, y + lh + 4, "ARM TO RECORD A TRACE", SMLSIZE + DIMVAL)
+    else
+      lcd.drawText(px0, y, "PREPARING...", SMLSIZE + LABEL)
+    end
+    return
+  end
+  if v.anim == nil and not v.played and not tr.armed then v.anim, v.played = now, true end
+  local lost = tr.show == "lost" and not tr.armed
+  drawMap(tr, v, x0, top, x1, bot, now, lost)
   -- right panel
-  local px0 = split + 12
-  local cp = (z.w >= 400) and 5 or 3
   local y = top
-  if not lost then
-    local step = 6 * cp + 16
-    for _, r in ipairs(v.rows) do
-      if y + step - 6 > bot then break end
-      lcd.drawText(px0, y, r[1], SMLSIZE + LABEL)
-      dotText(r[2], px0, y + 15, cp, cp - 1, r[3])
-      y = y + step
-    end
+  if tr.armed then
+    local secs = math.floor((now - (tr.t0 or now)) / 100)
+    lcd.drawText(px0, y, "RECORDING", SMLSIZE + ORANGE); y = y + lh + 8
+    y = field("FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), px0, y, cp, HEAD, lh)
+    y = field("FROM HOME", v.d .. " " .. v.dir, px0, y, cp, VALUE, lh)
+    field("DISTANCE", trMetres(tr.dist), px0, y, cp, VALUE, lh)
+    return
+  end
+  if lost then
+    lcd.drawText(px0, y, "CRASH FINDER", SMLSIZE + RED); y = y + lh + 6
+    lcd.drawText(px0, y, "LAST FIX FROM HOME", SMLSIZE + LABEL); y = y + lh + 5
+    local t = v.d .. " " .. v.dir
+    local big = cp
+    if dotWidth(t, big) + 34 > pw then big = big - 1 end
+    dotText(t, px0, y, big, big - 1, ORANGE)
+    arrow(px0 + dotWidth(t, big) + 18, y + math.floor(5 * big / 2), v.deg, 11, ORANGE)
+    y = y + 6 * big + 7
+    lcd.drawText(px0, y, string.format("%.6f  %.6f", v.lat, v.lon), SMLSIZE + ORANGE); y = y + lh + 8
   else
-    local big = cp + 1
-    lcd.drawText(px0, y, "CRASH FINDER", SMLSIZE + RED); y = y + 16
-    lcd.drawText(px0, y, "LAST FIX FROM HOME", SMLSIZE + LABEL); y = y + 14
-    dotText(v.d, px0, y, big, big - 1, ORANGE)
-    y = y + 6 * big + 2
-    dotText(v.dir, px0, y, big, big - 1, ORANGE)
-    arrow(px0 + dotWidth(v.dir, big) + 26, y + math.floor(5 * big / 2), v.deg, 13, ORANGE)
-    y = y + 6 * big + 14
-    -- no small QR here (too many draw calls for one refresh): the QR code has its own full screen page
-    if y + 28 <= bot + 4 then
-      if tr.qrRuns then
-        lcd.drawText(px0, y, "QR CODE READY", SMLSIZE + HEAD)
-        lcd.drawText(px0, y + 14, "TAP THE MAP TO SHOW IT", SMLSIZE + LABEL)
-      else
-        lcd.drawText(px0, y, "QR CODE...", SMLSIZE + LABEL)
-      end
-    end
+    local c2 = px0 + math.floor(pw / 2) + 4
+    local cs = cp - 1
+    local r = v.rows
+    field(r[1][1], r[1][2], px0, y, cs, r[1][3], lh)
+    y = field(r[2][1], r[2][2], c2, y, cs, r[2][3], lh)
+    field("MAX HOME", r[3][2], px0, y, cs, r[3][3], lh)
+    y = field(r[4][1], r[4][2], c2, y, cs, r[4][3], lh) + 2
+  end
+  -- QR code of the last position, as big as the space allows
+  local px = math.floor(math.min(bot - y, pw) / (QR_N + 4))
+  if px >= 2 then
+    if tr.qrRuns then drawQr(tr.qrRuns, px0 + 2 * px, y + 2 * px, px)
+    else lcd.drawText(px0, y + 4, "QR CODE...", SMLSIZE + LABEL) end
   end
 end
 
@@ -669,4 +719,4 @@ local function qrEncodeNow(text)
   return j.m
 end
 
-TRACE = { update = trUpdate, work = trWorkFg, draw = drawTrace, drawQr = drawTraceQr, qrEncode = qrEncodeNow }
+TRACE = { update = trUpdate, work = trWorkFg, page = drawPage, tap = trTap, qrEncode = qrEncodeNow }

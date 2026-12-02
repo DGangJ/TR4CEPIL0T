@@ -75,10 +75,13 @@ def build_widgets(out, v):
     tb = open(os.path.join(SRC, "widgets", "trails_body.lua")).read()
     ib = open(os.path.join(SRC, "widgets", "inputs_body.lua")).read()
     sb = open(os.path.join(SRC, "widgets", "sim_body.lua")).read()
-    # TRACE view (GPS track + crash finder): only in variants with trace=True
-    trace = open(os.path.join(SRC, "widgets", "trace.lua")).read() if v.get("trace") else ""
-    assert "--@TRACE@\n" in tb, "TRACE placeholder not found in trails_body.lua"
-    tb = tb.replace("--@TRACE@\n", trace)
+    # TRACE page (GPS track + crash finder): its own widget, only in variants with trace=True.
+    # Those packs also get the test mode (simtest.txt fakes a flight for every widget).
+    xb = None
+    if v.get("trace") and w.get("trace"):
+        xb = open(os.path.join(SRC, "widgets", "trace_body.lua")).read()
+        assert "--@TRACE@\n" in xb, "TRACE placeholder not found in trace_body.lua"
+        xb = xb.replace("--@TRACE@\n", open(os.path.join(SRC, "widgets", "trace.lua")).read())
     a, b = "local ORANGE   = lcd.RGB(255, 28, 40)    -- main colour", "local AMBER    = lcd.RGB(255, 210, 0)    -- warning colour"
     assert a in c and b in c, "colour placeholders not found in common.lua"
     c = c.replace(a, "local ORANGE   = lcd.RGB(%d, %d, %d)    -- main colour (change it in Widget Settings > Accent)" % v["accent"])
@@ -87,21 +90,27 @@ def build_widgets(out, v):
     assert "local DESIGN = 1\n" in c and "local DATE_DM = false\n" in c, "design placeholders not found in common.lua"
     c = c.replace("local DESIGN = 1\n", "local DESIGN = %d\n" % v.get("design", 1))
     c = c.replace("local DATE_DM = false\n", "local DATE_DM = %s\n" % ("true" if v.get("date_dm") else "false"))
+    assert "--@SIMTEL@\n" in c, "SIMTEL placeholder not found in common.lua"
+    c = c.replace("--@SIMTEL@\n", open(os.path.join(SRC, "widgets", "simtel.lua")).read() if xb else "")
     for body, name, folder, desc in (
             (tb, w["trails"], w["trails_dir"], "page 1: gimbal trails, telemetry top bar, flight mode, date and time"),
             (ib, w["inputs"], w["inputs_dir"], "page 2: sticks, pots, gyro, switches and extra telemetry"),
-            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, trails")):
+            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, trails"),
+            (xb, w.get("trace") if xb else None, w.get("trace_dir"), "page 3: TRACE, GPS track of the last flights + crash finder with QR code")):
         if not name:
             continue
+        body = c + body
         body = body.replace("/WIDGETS/SQTRAIL/", "/WIDGETS/%s/" % w["trails_dir"])
         body = body.replace('"TPSim"', '"%s"' % (w.get("sim") or "TPSim"))
         body = body.replace('"SQTrails"', '"%s"' % w["trails"]).replace('"SQInputs"', '"%s"' % w["inputs"]).replace("SQTrails", w["trails"])
+        if w.get("trace_dir"):
+            body = body.replace("/WIDGETS/SQTRACE/", "/WIDGETS/%s/" % w["trace_dir"]).replace('"SQTrace"', '"%s"' % w["trace"])
         hdr = ("-- %s  (/WIDGETS/%s/main.lua)  -  %s\n-- %s\n" % (name, folder, v["brand"], desc)) + credits("-- ") + (
                "-- Adapts to 480x320, 480x272, 320x240 and 800x480 colour screens (EdgeTX 2.11+).\n"
                "-- Use on a screen with a Full screen (1x1) layout, top bar and sliders turned off.\n\n")
         d = os.path.join(out, "WIDGETS", folder)
         os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, "main.lua"), "w").write(hdr + c + body)
+        open(os.path.join(d, "main.lua"), "w").write(hdr + body)
 
 
 def build_images(out, v):

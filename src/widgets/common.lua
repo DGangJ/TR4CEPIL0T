@@ -162,6 +162,7 @@ local function readTel(name)
   if v == nil or v == 0 then return nil, false end
   return v, true
 end
+--@SIMTEL@
 
 local battMin, battMax
 local function txBattPct()
