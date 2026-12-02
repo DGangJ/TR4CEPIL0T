@@ -1,19 +1,22 @@
 -- ---------------------------------------------------------------- DRONE page: pixel quad that follows the sticks
 -- A small 3D quad (plate, arms, battery, motors, spinning props) seen from behind and above, drawn on a dot grid.
--- Acro style: roll / pitch / yaw sticks set rotation rates, so the quad can flip, roll and spin freely.
--- With the sticks centred for a moment it levels out and turns back to face forward.
--- Throttle lifts the quad over its shadow and spins the props faster. No images: every frame is a few
--- dozen projected points.
+-- Angle style: full roll = 90 degrees to each side; full pitch shows the quad face on to the camera
+-- (stick forward, nose down: bottom view; stick back, nose up: top view); full yaw = 90 degrees.
+-- Everything returns to level when the sticks centre (option Acro: rate mode instead). Throttle lifts the quad over its shadow and spins the
+-- props faster. No images: every frame is a few dozen projected points.
+local DR_ROLL, DR_YAW = 90, 90                    -- degrees at full stick
+-- Acro option: the sticks set rotation rates instead (free flips, rolls and spins), level again when centred
 local DR_RATE_RP, DR_RATE_Y = 420, 300           -- degrees per second at full stick (roll and pitch, yaw)
 local DR_DEAD = 0.04                              -- stick dead band around the centre
 local DR_HOLD = 60                                -- 10 ms ticks with centred sticks before levelling out
 local DR_LEVEL = 0.12                             -- levelling speed per frame
-local DR_EASE = 0.35                              -- throttle smoothing per frame (1 = no smoothing)
+local DR_EASE = 0.3                               -- smoothing per frame (1 = no smoothing)
 local DR_CAM = math.rad(28)                       -- camera elevation (seen from behind and above)
 
 local options = {
   { "Accent", COLOR, ACCENT_DEFAULT },   -- accent colour (front props, nose)
   { "Alerts", BOOL, 1 },
+  { "Acro", BOOL, 0 },                   -- 0 = angle (90 degrees at full stick), 1 = acro rates
 }
 
 local function create(zone, options)
@@ -158,21 +161,30 @@ local function refresh(widget, event, touchState)
   local g, d, lh, blinkOff = frameSetup(z, o)
   local sepY = drawTop(widget, z, o, blinkOff, g, lh)
   local ail, ele, rud, thr = stick("ail"), stick("ele"), stick("rud"), stick("thr")
-  local now = getTime()
-  local dt = math.min(0.1, math.max(0, (now - (widget.last or now)) / 100))
-  widget.last = now
-  -- acro rates with a soft centre (finer control near the middle of the stick)
-  local function rate(v) return (math.abs(v) < DR_DEAD) and 0 or v * (0.35 + 0.65 * v * v) end
-  widget.r = wrap(widget.r + rate(ail) * DR_RATE_RP * dt)
-  widget.p = wrap(widget.p - rate(ele) * DR_RATE_RP * dt)  -- stick forward: nose down
-  widget.y = wrap(widget.y + rate(rud) * DR_RATE_Y * dt)
-  if math.abs(ail) < DR_DEAD and math.abs(ele) < DR_DEAD and math.abs(rud) < DR_DEAD then
-    widget.idle = (widget.idle or 0) + dt * 100
-    if widget.idle > DR_HOLD then                        -- sticks centred: level out and face forward
-      widget.r, widget.p, widget.y = widget.r * (1 - DR_LEVEL), widget.p * (1 - DR_LEVEL), widget.y * (1 - DR_LEVEL)
+  -- pitch: nose down is negative. Face on to the camera (elevation DR_CAM): bottom view at 90 + cam degrees
+  -- nose down, top view at 90 - cam degrees nose up
+  if o.Acro == 1 then
+    local now = getTime()
+    local dt = math.min(0.1, math.max(0, (now - (widget.last or now)) / 100))
+    widget.last = now
+    local function rate(v) return (math.abs(v) < DR_DEAD) and 0 or v * (0.35 + 0.65 * v * v) end
+    widget.r = wrap(widget.r + rate(ail) * DR_RATE_RP * dt)
+    widget.p = wrap(widget.p - rate(ele) * DR_RATE_RP * dt)  -- stick forward: nose down
+    widget.y = wrap(widget.y + rate(rud) * DR_RATE_Y * dt)
+    if math.abs(ail) < DR_DEAD and math.abs(ele) < DR_DEAD and math.abs(rud) < DR_DEAD then
+      widget.idle = (widget.idle or 0) + dt * 100
+      if widget.idle > DR_HOLD then                          -- sticks centred: level out and face forward
+        widget.r, widget.p, widget.y = widget.r * (1 - DR_LEVEL), widget.p * (1 - DR_LEVEL), widget.y * (1 - DR_LEVEL)
+      end
+    else
+      widget.idle = 0
     end
   else
-    widget.idle = 0
+    local cam = math.deg(DR_CAM)
+    local pt = (ele > 0) and (-ele * (90 + cam)) or (-ele * (90 - cam))
+    widget.r = ease(wrap(widget.r), ail * DR_ROLL)
+    widget.p = ease(wrap(widget.p), pt)
+    widget.y = ease(wrap(widget.y), rud * DR_YAW)
   end
   widget.t = ease(widget.t, thr)
   widget.spin = widget.spin + 0.35 + (thr + 1) * 0.6
