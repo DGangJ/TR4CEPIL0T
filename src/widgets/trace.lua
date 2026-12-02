@@ -14,6 +14,7 @@ local TR_DRAW = 100         -- at most this many path segments drawn per frame
 local TR_EVERY = 100        -- 10 ms ticks between points (1 s)
 local TR_MIN_M = 10         -- minimum movement between points (metres)
 local TR_RESUME = 3000      -- telemetry back within 30 s while still armed: same flight
+local TR_RECENT = 12        -- the last ~12 s of the track are drawn brighter and thicker
 local TR_BUDGET = 5         -- work units per refresh() (1 unit ~ 100 Lua instructions); drawing comes on top
 local TR_BUDGET_BG = 30     -- work units per background() call (widget not on screen: nothing to draw)
 local MAPS_URL = "https://maps.google.com/?q="
@@ -319,7 +320,9 @@ local function projectJob(tr, j, units)
   while j.di <= n and used < units do
     local i = j.di
     dots[#dots + 1] = j.px[i]; dots[#dots + 1] = j.py[i]
-    dots[#dots + 1] = j.shade[math.max(1, math.ceil((i - 1) / (n - 1) * 8))]
+    local recent = i - 1 > tr.n - math.max(2, math.ceil(TR_RECENT * TR_EVERY / (tr.every or TR_EVERY)))
+    if recent and not j.rf then j.rf = #dots / 3 + 1 end
+    dots[#dots + 1] = recent and HEAD or j.shade[math.max(1, math.ceil((i - 1) / (n - 1) * 8))]
     j.di = (i < n and i + j.step > n) and n or (i + j.step)   -- the last fix is always in the list
     used = used + 0.25
   end
@@ -331,7 +334,7 @@ local function projectJob(tr, j, units)
   local d, dx, dy = trGeo(h[1], h[2], tr.lat[tr.n], tr.lon[tr.n])
   local deg, dir = trBearing(dx, dy)
   local secs = math.floor(tr.secs or 0)
-  tr.view = { dots = dots, hx = j.px[1], hy = j.py[1], lx = j.px[n], ly = j.py[n],
+  tr.view = { dots = dots, rf = j.rf or (#dots / 3 + 1), hx = j.px[1], hy = j.py[1], lx = j.px[n], ly = j.py[n],
               sw = math.floor(scale * j.sc + 0.5), slabel = trMetres(scale),
               d = trMetres(d), dir = dir, deg = deg, lat = tr.lat[tr.n], lon = tr.lon[tr.n],
               rows = { { "FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), HEAD },
@@ -595,6 +598,31 @@ local function buildPts(v)
   return v.pk > #dots
 end
 
+-- mini pixel drone (quad seen from above: 4 rotors, arms, body) centred on x, y
+local DRONE = { ".111.......111.", "1...1.....1...1", "1...1.....1...1", ".111.1...1.111.", ".....11111.....",
+                ".....11111.....", ".....11111.....", ".111.1...1.111.", "1...1.....1...1", "1...1.....1...1",
+                ".111.......111." }
+local DRONE_R = nil
+local function drone(x, y, col)
+  if not DRONE_R then                                   -- runs of set pixels: { x, y, length } per run
+    DRONE_R = {}
+    for r = 1, #DRONE do
+      local row, c = DRONE[r], 1
+      while c <= #row do
+        if string.sub(row, c, c) == "1" then
+          local e = c
+          while string.sub(row, e + 1, e + 1) == "1" do e = e + 1 end
+          DRONE_R[#DRONE_R + 1] = { c - 1, r - 1, e - c + 1 }
+          c = e + 1
+        else c = c + 1 end
+      end
+    end
+  end
+  local ox, oy = x - 7, y - 5
+  lcd.drawFilledRectangle(ox - 1, oy - 1, 17, 13, BG)   -- keep it readable over the path
+  for _, q in ipairs(DRONE_R) do lcd.drawFilledRectangle(ox + q[1], oy + q[2], q[3], 1, col) end
+end
+
 -- map in the box x0..x1 / top..bot. The path draws itself from home to the last fix (TR_ANIM):
 -- line style: the pin follows the drawn end; dotted style: a bigger dot leads and the pin waits at the end
 local function drawMap(tr, v, x0, top, x1, bot, now, lost)
@@ -613,23 +641,26 @@ local function drawMap(tr, v, x0, top, x1, bot, now, lost)
   if lost and done then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
   if TR_DOTS then
     for k = 1, shown * 3, 3 do lcd.drawFilledRectangle(list[k] - 1, list[k + 1] - 1, 3, 3, list[k + 2]) end
-    if not done and shown > 0 then
-      lcd.drawFilledRectangle(list[shown * 3 - 2] - 3, list[shown * 3 - 1] - 3, 7, 7, HEAD)
-    end
   else
-    local ax, ay = v.hx, v.hy                           -- continuous 2 px line from home to the last fix
+    local ax, ay = v.hx, v.hy                           -- continuous line from home to the last fix
+    local rk = (v.rf - 1) * 3 + 1                       -- the last seconds: brighter (HEAD) and 3 px thick
     for k = 1, shown * 3, 3 do
       local bx, by, c = list[k], list[k + 1], list[k + 2]
       lcd.drawLine(ax, ay, bx, by, SOLID, c)
       lcd.drawLine(ax + 1, ay, bx + 1, by, SOLID, c)
       lcd.drawLine(ax, ay + 1, bx, by + 1, SOLID, c)
+      if k >= rk then lcd.drawLine(ax + 1, ay + 1, bx + 1, by + 1, SOLID, c); lcd.drawLine(ax - 1, ay, bx - 1, by, SOLID, c) end
       ax, ay = bx, by
     end
   end
   lcd.drawRectangle(v.hx - 5, v.hy - 5, 11, 11, HEAD)
   lcd.drawText(v.hx + 9, v.hy - 7, "H", SMLSIZE + HEAD)
-  if done or TR_DOTS then pin(v.lx, v.ly, ORANGE)
-  elseif shown > 0 then pin(list[shown * 3 - 2], list[shown * 3 - 1], ORANGE) end
+  -- the pin waits at the last fix; a mini drone flies the path while it draws (and sits on the live position)
+  if tr.armed then drone(v.lx, v.ly, HEAD)
+  else
+    pin(v.lx, v.ly, ORANGE)
+    if not done and shown > 0 then drone(list[shown * 3 - 2], list[shown * 3 - 1], HEAD) end
+  end
   local nx, ny = x0 + 2, top + 2
   if lcd.drawFilledTriangle then lcd.drawFilledTriangle(nx + 5, ny, nx, ny + 10, nx + 10, ny + 10, LABEL)
   else lcd.drawFilledRectangle(nx + 3, ny, 5, 10, LABEL) end
