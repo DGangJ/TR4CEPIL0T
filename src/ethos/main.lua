@@ -1,7 +1,8 @@
 -- TR4CEPIL0T for FrSky Ethos  (/scripts/tr4ce/main.lua)
--- Two widgets for a full screen layout:
+-- Three widgets, one per full screen page:
 --   TPTrails (key "tptrail"): gimbal trails, telemetry top bar, flight mode, GPS, time and timers
 --   TPInputs (key "tpinput"): sticks, pots/sliders, switches, function switches, extra telemetry
+--   TPTrace  (key "tptrace"): GPS track of the last 3 flights, live map, crash finder with a QR code
 -- Designed for 800x480 (X18RS / X20 family); the layout scales to the widget size.
 -- Sticks, switches and their names are read from the radio, so it adapts to other Ethos radios.
 --@CREDITS@
@@ -193,9 +194,12 @@ end
 
 -- shared telemetry state (one per script, used by both widgets)
 local TEL = { s = {}, lastTry = -10, user = {} }
+local SIM = nil      -- test mode (TPTrace): fake sensors shared by every widget, see "test mode" below
 local function sensor(key)
-  return TEL.user[key] or TEL.s[key]
+  return (SIM and SIM.src[key]) or TEL.user[key] or TEL.s[key]
 end
+local function gpsLat() return (SIM and SIM.src.lat) or TEL.lat end
+local function gpsLon() return (SIM and SIM.src.lon) or TEL.lon end
 local function gpsSources()
   local g = TEL.user.gps or TEL.s.gps
   TEL.lat, TEL.lon = nil, nil
@@ -225,6 +229,7 @@ local function refreshSensors()
 end
 
 local function telActive()
+  if SIM then return SIM.live end
   if TEL.active then
     local ok, st = pcall(TEL.active.state, TEL.active)
     if ok and st ~= nil then return st end
@@ -409,6 +414,7 @@ local function newWidget()
   return wd
 end
 
+--@TRACE@
 -- ================================================================ page 1: TPTrails
 local MODES = {
   { "rud", "ele", "ail", "thr" },
@@ -506,7 +512,7 @@ end
 
 local function gpsUpdate(wd, live)
   local g = wd.gps
-  local la, lo = val(TEL.lat), val(TEL.lon)
+  local la, lo = val(gpsLat()), val(gpsLon())
   if live and type(la) == "number" and type(lo) == "number" and (la ~= 0 or lo ~= 0) then
     local changed = la ~= g.lat or lo ~= g.lon
     g.lat, g.lon, g.live, g.saved, g.fix = la, lo, true, false, true
@@ -581,7 +587,7 @@ local function trailPaint(wd)
   local gp = wd.gps
   local lostNow = has and not live
   local sats = val(sensor("sats"))
-  local hasGps = TEL.lat ~= nil
+  local hasGps = gpsLat() ~= nil
   if lostNow and gp.lat then
     local la, lo = string.format("%.6f", gp.lat), string.format("%.6f", gp.lon)
     local gx = int((W - math.max(dotWidth(la, L.sg), dotWidth(lo, L.sg))) / 2)
@@ -696,6 +702,7 @@ end
 
 local function trailWakeup(wd)
   refreshSensors()
+  if not TASK_OK then trUpdate() end       -- no background task: record from every widget
   local t = now()
   local dirty = false
   if t - wd.lastSample >= SAMPLE_S then
@@ -951,6 +958,7 @@ end
 
 local function inputWakeup(wd)
   refreshSensors()
+  if not TASK_OK then trUpdate() end
   updateMem(wd)
   local t = now()
   if t - wd.last < 0.08 then return end
@@ -1006,6 +1014,7 @@ local function init()
   system.registerWidget({ key = "tpinput", name = "TPInputs", title = false,
     create = inputCreate, paint = inputPaint, wakeup = inputWakeup,
     configure = inputConfigure, read = inputRead, write = inputWrite })
+  registerTrace()
 end
 
 return { init = init }

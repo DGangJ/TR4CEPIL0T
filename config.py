@@ -7,7 +7,7 @@ To add a variant, copy one entry and adjust it; build_all.py does the rest.
 """
 
 VERSION = "1.2.0"
-ETHOS_VERSION = "0.9.0"   # FrSky Ethos pack (beta until tested on an X18RS)
+ETHOS_VERSION = "1.2.0"   # FrSky Ethos pack (beta until tested on an X18RS)
 KOFI_URL = "https://ko-fi.com/tr4cepil0t"
 REPO_URL = "https://github.com/DGangJ/TR4CEPIL0T"   # shown in the pack README.txt and Lua headers
 LICENSE = "GPL-3.0"
