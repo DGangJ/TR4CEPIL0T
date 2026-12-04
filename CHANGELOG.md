@@ -17,6 +17,16 @@
   the stick dot now stays ice white and only the trail takes the chosen colour.
 - Faster dot-matrix text (cached glyphs and widths).
 
+## Ethos 1.2.0 (beta)
+- Ethos brought up to v1.2: new **TPTrace** widget (page 3) with GPS track of the last 3 flights, live map,
+  flight summary and crash finder with QR code; tracks saved in `scripts/tr4ce/track1..3.txt`.
+- Recording runs in a background task (`system.registerTask`), so it goes on while another page is shown.
+- Test mode from the TPTrace settings (Lost / Disarm / Glitch) or `scripts/tr4ce/simtest.txt`.
+- Design revisions from the 2026-11 audit: alarm blocks, readable stale values, `ARMED` tag, satellites as a
+  normal value (amber below 6), visible tracks for inactive switch positions, amber step for the radio battery.
+- The stick dot stays ice white; only the trail takes the chosen colour.
+- Ethos PC mock: files, background tasks, circles/triangles and the test mode flight.
+
 ## v1.1.0 — Global EdgeTX packs
 - New packs for every landscape EdgeTX colour screen: `TR4CEPIL0T_EdgeTX_480x320`, `_480x272`, `_320x240`, `_800x480`
   (same widgets, splash and theme for each size, sounds, no LED effects).

@@ -191,16 +191,23 @@ LED 0 of each ring faces the centre of the radio; the left ring counts anticlock
 ## FrSky Ethos version (beta)
 
 TR4CEPIL0T also runs on **FrSky Ethos** radios, designed for the **X18RS** (800x480) and scaling to other screens.
-It contains the two pages (`TPTrails`, `TPInputs`) with the same look; no LED effects or sounds.
+Since Ethos 1.2.0 it has the same three pages as the EdgeTX packs (`TPTrails`, `TPInputs`, `TPTrace` with the
+crash finder) and the same look; no LED effects or sounds.
 
 <p align="center">
 <img src="docs/images/ethos_page1.png" width="400" alt="Ethos page 1">
 <img src="docs/images/ethos_page2.png" width="400" alt="Ethos page 2">
+<img src="docs/images/ethos_page3.png" width="400" alt="Ethos page 3: crash finder">
 </p>
 
 - Download `TR4CEPIL0T_ETHOS.zip` from the releases and install it with **FrSky Suite > Lua Library > Install from local .zip**,
   or copy the `tr4ce` folder into the radio's `scripts` folder.
-- Add a full screen layout with `TPTrails`, and a second screen with `TPInputs`.
+- Add a full screen layout with `TPTrails`, a second screen with `TPInputs` and a third one with `TPTrace`.
+- `TPTrace` keeps the GPS track of the last 3 flights (tap the page for the older ones), shows a live map while armed,
+  a summary after landing and the crash finder with a QR code to Google Maps after a telemetry loss.
+  It records in the background, so the other pages can stay on screen while flying.
+- Test it without a drone: `TPTrace` settings > **Test mode** (Lost / Disarm / Glitch), or put `scripts/tr4ce/simtest.txt`
+  with the word `lost`, `disarm` or `glitch`.
 - Sticks, pots, switches and function switches are read from the radio with their own names.
 - Telemetry sensors (ELRS/CRSF) are detected automatically; each one can also be chosen in the widget settings.
 - You can try it without a radio in FrSky's web simulator (Upload > Upload a Lua plugin).

@@ -247,12 +247,19 @@ INSTALL (manual)
 
 SET UP
 - Add a screen with a full screen layout and choose the TPTrails widget (page 1).
-  Add a second screen with TPInputs (page 2).
+  Add a second screen with TPInputs (page 2) and a third one with TPTrace (page 3).
 - Widget settings: accent and trail colours, stick mode, grid, alerts, and optional
   manual choice of the LQ / RSSI / battery / flight mode / GPS / satellite sensors
   (leave empty for automatic detection).
 - Tap the time (or press ENTER while the widget has focus) to cycle time > T1 > T2.
 - The last GPS position is saved to scripts/tr4ce/lastgps.txt.
+- TPTrace (page 3): GPS track of the last 3 flights (scripts/tr4ce/track1..3.txt), live map while armed,
+  flight summary after a landing and a crash finder (distance / direction from home + QR code to
+  Google Maps) after a telemetry loss. Tap the page for the older flights.
+  A short dropout (under 5 s) keeps recording; a link back within 30 s continues the same flight.
+- Test it without a drone: TPTrace settings > Test mode (Lost / Disarm / Glitch), or put
+  scripts/tr4ce/simtest.txt with the word lost, disarm or glitch. 15 s on the ground, a 60 s flight,
+  then the chosen ending; every widget sees the same fake telemetry.
 
 Use at your own risk. Always check the radio before flying.
 Not affiliated with FrSky, ExpressLRS or Betaflight.
@@ -269,15 +276,16 @@ def build_ethos():
     common = open(os.path.join(SRC, "widgets", "common.lua")).read()
     raw = common[common.index("local RAW = {"):common.index("local GLYPH = {}")].rstrip() + "\n"
     code = open(os.path.join(SRC, "ethos", "main.lua")).read()
-    assert "--@RAW@" in code and "--@CREDITS@" in code
+    assert "--@RAW@" in code and "--@CREDITS@" in code and "--@TRACE@\n" in code
+    code = code.replace("--@TRACE@\n", open(os.path.join(SRC, "ethos", "trace.lua")).read())
     code = code.replace("--@RAW@\n", raw).replace("--@CREDITS@\n", credits("-- ").replace("v" + VERSION, "v" + ETHOS_VERSION + " (Ethos beta)"))
     open(os.path.join(out, "tr4ce", "main.lua"), "w").write(code)
     import json
     manifest = {
         "manifestVersion": 1, "name": "TR4CEPIL0T", "key": "com.tr4cepil0t.ethos",
         "version": ETHOS_VERSION,
-        "introduction": "Dot-matrix TRON-style FPV widgets: gimbal trails, telemetry, GPS last position, inputs.",
-        "releaseNotes": {"format": "markdown", "content": "## %s\n- First Ethos version (TPTrails, TPInputs)" % ETHOS_VERSION},
+        "introduction": "Dot-matrix TRON-style FPV widgets: gimbal trails, telemetry, inputs, GPS track and crash finder.",
+        "releaseNotes": {"format": "markdown", "content": "## %s\n- TPTrace: GPS track of the last 3 flights, crash finder with QR code, test mode\n- Design revisions (alarm blocks, readable stale values, ARMED tag)\n- Stick dot stays ice white" % ETHOS_VERSION},
         "folder": "tr4ce", "files": ["tr4ce/main.lua"],
     }
     json.dump(manifest, open(os.path.join(out, "ethos_lua_manifest.json"), "w"), indent=2)

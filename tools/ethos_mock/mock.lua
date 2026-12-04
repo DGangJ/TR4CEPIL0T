@@ -6,6 +6,17 @@ os.clock = function() return CLOCK end
 local realDate = os.date
 os.date = function(f, t) if f == "*t" then return { year = 2026, month = 11, day = 20, hour = 14, min = 51, sec = 0 } end return realDate(f, t) end
 
+-- SCRIPTS:/tr4ce/ files go to FILES_DIR (set by the caller) or nowhere
+local realOpen = io.open
+io.open = function(path, mode)
+  local rest = string.match(path, "^SCRIPTS:/tr4ce/(.*)$")
+  if rest then
+    if not FILES_DIR then return nil end
+    return realOpen(FILES_DIR .. "/" .. rest, mode)
+  end
+  return realOpen(path, mode)
+end
+
 -- constants
 local n = 0
 local function c() n = n + 1 return n end
@@ -88,6 +99,7 @@ system = {
   getStickMode = function() return 2 end,
   voltageRange = function() return 7.2, 8.4 end,
   registerWidget = function(t) WIDGETS = WIDGETS or {}; WIDGETS[t.key] = t end,
+  registerTask = function(t) TASKS = TASKS or {}; TASKS[#TASKS + 1] = t end,
 }
 model = {
   name = function() return 'Drone 5"' end,
@@ -108,12 +120,19 @@ lcd = {
   RGB = function(r, g, b) return 0xFF000000 | (r << 16) | (g << 8) | b end,
   color = function(x) CUR = x end,
   font = function(f) FONT = f end,
-  pen = function() end,
+  pen = function(p) PEN = p end,
   getWindowSize = function() return WIN_W, WIN_H end,
-  getTextSize = function(s) return #s * 9, 16 end,
+  getTextSize = function(s) return #s * 11, 16 end,
   invalidate = function() INV = INV + 1 end,
   drawFilledRectangle = function(x, y, w, h) OPS[#OPS + 1] = string.format("R %d %d %d %d %d", x, y, w, h, CUR) end,
-  drawLine = function(x1, y1, x2, y2) OPS[#OPS + 1] = string.format("L %d %d %d %d %d", x1, y1, x2, y2, CUR) end,
+  drawLine = function(x1, y1, x2, y2) OPS[#OPS + 1] = string.format("%s %d %d %d %d %d", PEN == PEN_DOTTED and "L" or "S", x1, y1, x2, y2, CUR) end,
+  drawRectangle = function(x, y, w, h)
+    for _, r in ipairs({ { x, y, w, 1 }, { x, y + h - 1, w, 1 }, { x, y, 1, h }, { x + w - 1, y, 1, h } }) do
+      OPS[#OPS + 1] = string.format("R %d %d %d %d %d", r[1], r[2], r[3], r[4], CUR)
+    end
+  end,
+  drawFilledCircle = function(x, y, r) OPS[#OPS + 1] = string.format("C %d %d %d %d", x, y, r, CUR) end,
+  drawFilledTriangle = function(x1, y1, x2, y2, x3, y3) OPS[#OPS + 1] = string.format("P %d %d %d %d %d %d %d", x1, y1, x2, y2, x3, y3, CUR) end,
   drawText = function(x, y, s, f) OPS[#OPS + 1] = string.format("T %d %d %d %d %d %s", x, y, CUR, (f == TEXT_RIGHT) and 1 or 0, FONT, s) end,
 }
 
@@ -131,6 +150,17 @@ for step = 0, 60 do
   STICK[1], STICK[3], STICK[4], STICK[2] = lx * 1024, ly * 1024, rx * 1024, ry * 1024
   W.wakeup(wd)
   if step == 24 then break end
+end
+-- TPTrace: run the test mode flight (simtest.txt in FILES_DIR) up to S.until seconds, task + widget wakeups
+if S["until"] then
+  local t0 = CLOCK
+  while CLOCK - t0 < S["until"] do
+    CLOCK = CLOCK + 0.1
+    for _, tk in ipairs(TASKS or {}) do tk.wakeup() end
+    W.wakeup(wd)
+    if S.visible and math.floor(CLOCK * 10 + 0.5) % 10 == 0 then W.paint(wd); for i = #OPS, 1, -1 do OPS[i] = nil end end
+    if S.tapAt and math.abs(CLOCK - t0 - S.tapAt) < 0.05 then W.event(wd, EVT_TOUCH, TOUCH_END, 10, 10) end
+  end
 end
 if S.disarmLater then W.paint(wd); live = false; CLOCK = CLOCK + 1; W.wakeup(wd) end
 if S.tap then W.event(wd, EVT_KEY, KEY_ENTER_BREAK) end
