@@ -110,7 +110,7 @@ lcd = {
   font = function(f) FONT = f end,
   pen = function() end,
   getWindowSize = function() return WIN_W, WIN_H end,
-  getTextSize = function(s) return #s * 9, 16 end,
+  getTextSize = function(s) return #s * 11, 16 end,
   invalidate = function() INV = INV + 1 end,
   drawFilledRectangle = function(x, y, w, h) OPS[#OPS + 1] = string.format("R %d %d %d %d %d", x, y, w, h, CUR) end,
   drawLine = function(x1, y1, x2, y2) OPS[#OPS + 1] = string.format("L %d %d %d %d %d", x1, y1, x2, y2, CUR) end,

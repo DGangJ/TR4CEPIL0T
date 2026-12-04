@@ -35,7 +35,8 @@ local function colours()
     RED = lcd.RGB(255, 50, 50), LABEL = lcd.RGB(120, 140, 150), VALUE = lcd.RGB(170, 200, 210),
     DIM = lcd.RGB(70, 80, 85), HEAD = lcd.RGB(210, 240, 245), GRID = lcd.RGB(24, 30, 33),
     SEP = lcd.RGB(35, 42, 46), CROSS = lcd.RGB(36, 44, 48), TRAIL = lcd.RGB(130, 200, 210),
-    TRAILHEAD = lcd.RGB(203, 236, 240),
+    STALE = lcd.RGB(100, 114, 120),    -- last known values after a telemetry loss (4.2:1 on black)
+    SWTRACK = lcd.RGB(60, 72, 78),     -- inactive switch positions (visible track)
   }
   return C
 end
@@ -75,8 +76,7 @@ local function makeShades(col)
     k = k * k
     t[i] = lcd.RGB(int(14 + (r - 14) * k), int(16 + (g - 16) * k), int(18 + (b - 18) * k))
   end
-  local head = lcd.RGB(int(r + (255 - r) * 0.55), int(g + (255 - g) * 0.55), int(b + (255 - b) * 0.55))
-  return t, head
+  return t, colours().HEAD          -- the stick dot stays ice white; only the trail takes the colour
 end
 
 -- ---------------------------------------------------------------- dot-matrix font (3x5)
@@ -114,6 +114,22 @@ end
 local function label(x, y, s, col, right)
   lcd.color(col)
   if right then lcd.drawText(x, y, s, T_RIGHT) else lcd.drawText(x, y, s) end
+end
+
+-- critical value: always readable. A red block with black dots that blinks off to plain red dots,
+-- so an alarm differs from the orange accent by shape, not only by hue.
+local function alarmText(s, x, y, g, d, blinkOff)
+  if blinkOff then dotText(s, x, y, g, d, C.RED); return end
+  local p = math.max(2, g - 1)
+  lcd.color(C.RED)
+  lcd.drawFilledRectangle(x - p, y - p, dotWidth(s, g) + 2 * p, 5 * g + 2 * p)
+  dotText(s, x, y, g, g, C.BG)       -- solid strokes: black dots read badly on red at this size
+end
+
+-- radio battery colour: amber step before red
+local function txCol(pct)
+  if pct < 30 then return C.RED elseif pct < 40 then return C.AMBER end
+  return C.VALUE
 end
 
 -- ---------------------------------------------------------------- sources
@@ -298,11 +314,11 @@ local function drawTop(wd, L)
   local vy = ty + L.lh
   local live = wd.live
   local blinkOff = o.alerts and (math.floor(now() * 2) % 2 == 1)
-  local lostCol = C.DIM
+  local lostCol = C.STALE
   local function item(x, lab, v, col, right, crit)
     label(x, ty, lab, C.LABEL, right)
-    if crit and blinkOff then return end
-    dotText(v, right and (x - dotWidth(v, g)) or x, vy, g, d, col)
+    local vx = right and (x - dotWidth(v, g)) or x
+    if crit then alarmText(v, vx, vy, g, d, blinkOff) else dotText(v, vx, vy, g, d, col) end
   end
   local W = L.w
   lcd.font(L.font)
@@ -328,7 +344,8 @@ local function drawTop(wd, L)
     item(x3, "DRONE " .. cells .. "S", string.format("%.1fV", m.bt), c, false, live and cell < 3.3)
   else item(x3, "DRONE", "--", C.DIM) end
   local rp = radioPct()
-  item(W - L.pad, "RADIO %", rp and fmtInt(rp) or "--", C.VALUE, true)
+  if rp then item(W - L.pad, "RADIO %", fmtInt(rp), txCol(rp), true, rp < 30)
+  else item(W - L.pad, "RADIO %", "--", C.DIM, true) end
 
   local sep = vy + 5 * g + int(12 * L.s)
   lcd.color(C.SEP)
@@ -542,13 +559,23 @@ local function trailPaint(wd)
   local ly = vy - L.lh - int(2 * L.s)
   wd.clockZone = { x = int(W * 0.62), y = ly - 10 }
 
-  local fm, disarmed = flightMode()
+  local fm, disarmed, fromFm = flightMode()
   local fmCol = disarmed and C.LABEL or C.HEAD
   if not live then
-    if wd.mem.fm then fm, disarmed, fmCol = wd.mem.fm, wd.mem.dis, C.DIM else fm, fmCol = "----", C.DIM end
+    fromFm = false
+    if wd.mem.fm then fm, disarmed, fmCol = wd.mem.fm, wd.mem.dis, C.STALE else fm, fmCol = "----", C.DIM end
   end
-  label(L.pad + int(8 * L.s), ly, disarmed and "MODE  DISARMED" or "MODE", C.LABEL)
-  dotText(fm, L.pad + int(8 * L.s), vy, g, d + 1, fmCol)
+  local blinkOff = o.alerts and (math.floor(now() * 2) % 2 == 1)
+  local fx = L.pad + int(8 * L.s)
+  while #fm > 1 and dotWidth(fm, g) > int(W * 0.30) do fm = string.sub(fm, 1, -2) end
+  label(fx, ly, disarmed and "MODE  DISARMED" or "MODE", C.LABEL)
+  if fromFm and not disarmed then        -- armed (FM sensor without "*"): accent tag next to the label
+    lcd.font(L.font)
+    label(fx + lcd.getTextSize("MODE") + int(10 * L.s), ly, "ARMED", accent)
+  end
+  local fsafe = live and (string.find(fm, "!", 1, true) ~= nil or fm == "FS" or fm == "RTH")
+  if fsafe then alarmText(fm, fx, vy, g, d + 1, blinkOff)
+  else dotText(fm, fx, vy, g, d + 1, fmCol) end
 
   -- GPS (centre)
   local gp = wd.gps
@@ -558,9 +585,9 @@ local function trailPaint(wd)
   if lostNow and gp.lat then
     local la, lo = string.format("%.6f", gp.lat), string.format("%.6f", gp.lon)
     local gx = int((W - math.max(dotWidth(la, L.sg), dotWidth(lo, L.sg))) / 2)
-    label(gx, ly, "GPS  LAST", accent)
-    dotText(la, gx, vy - int(4 * L.s), L.sg, L.sd, accent)
-    dotText(lo, gx, vy + 5 * L.sg + int(4 * L.s), L.sg, L.sd, accent)
+    label(gx, ly, "GPS  LAST", C.LABEL)
+    dotText(la, gx, vy - int(4 * L.s), L.sg, L.sd, C.STALE)
+    dotText(lo, gx, vy + 5 * L.sg + int(4 * L.s), L.sg, L.sd, C.STALE)
   elseif gp.fix and disarmed then
     local la, lo = string.format("%.6f", gp.lat), string.format("%.6f", gp.lon)
     local gx = int((W - math.max(dotWidth(la, L.sg), dotWidth(lo, L.sg))) / 2)
@@ -573,14 +600,20 @@ local function trailPaint(wd)
     local sw = lcd.getTextSize("SATS")
     local gx = int((W - (dotWidth(n, g) + int(10 * L.s) + sw)) / 2)
     label(gx, ly, "GPS", C.LABEL)
-    dotText(n, gx, vy, g, d + 1, accent)
+    -- satellites are a normal value (white, amber below 6); the accent stays for brand and tags
+    dotText(n, gx, vy, g, d + 1, ((tonumber(sats) or 0) < 6) and C.AMBER or C.VALUE)
     label(gx + dotWidth(n, g) + int(10 * L.s), vy + 5 * g - L.lh + int(4 * L.s), "SATS", C.LABEL)
   elseif gp.lat then
     local la, lo = string.format("%.6f", gp.lat), string.format("%.6f", gp.lon)
     local gx = int((W - math.max(dotWidth(la, L.sg), dotWidth(lo, L.sg))) / 2)
     label(gx, ly, gp.saved and "GPS  SAVED" or "GPS  LAST", C.LABEL)
-    dotText(la, gx, vy - int(4 * L.s), L.sg, L.sd, C.DIM)
-    dotText(lo, gx, vy + 5 * L.sg + int(4 * L.s), L.sg, L.sd, C.DIM)
+    dotText(la, gx, vy - int(4 * L.s), L.sg, L.sd, C.STALE)
+    dotText(lo, gx, vy + 5 * L.sg + int(4 * L.s), L.sg, L.sd, C.STALE)
+  elseif lostNow and o.alerts then
+    local s = "LOST"
+    local gx = int((W - dotWidth(s, g)) / 2)
+    label(gx, ly, "TELEMETRY", C.LABEL)
+    alarmText(s, gx, vy, g, d + 1, blinkOff)
   else
     local s = "NO GPS"
     local gx = int((W - dotWidth(s, L.tg)) / 2)
@@ -609,10 +642,8 @@ local function trailPaint(wd)
     local clk = string.format("%02d:%02d", t.hour, t.min)
     local kx = rx - dotWidth(clk, g)
     label(kx, ly, "TIME", C.LABEL)
-    if lostNow and o.alerts then
-      if math.floor(now() * 2) % 2 == 0 then
-        dotText("LOST", rx - dotWidth("LOST", L.sg), ly + int(3 * L.s), L.sg, L.sd, C.RED)
-      end
+    if lostNow and o.alerts and gp.lat then   -- without GPS the centre shows TELEMETRY LOST instead
+      alarmText("LOST", rx - dotWidth("LOST", L.sg), ly + int(3 * L.s), L.sg, L.sd, blinkOff)
     else
       local date = string.format("%02d.%02d", t.month, t.day)
       dotText(date, rx - dotWidth(date, L.sg), ly + int(3 * L.s), L.sg, L.sd, accent)
@@ -864,13 +895,13 @@ local function inputPaint(wd)
     local bx = cx + int(40 * s)
     if sw.pos == 3 then
       for k = 0, 2 do
-        lcd.color(k == p and C.HEAD or C.SEP)
+        lcd.color(k == p and C.HEAD or C.SWTRACK)
         lcd.drawFilledRectangle(bx, yy + k * (dot + 2), dot, dot)
       end
     else
       local on = (p == 2) and 1 or 0
       for k = 0, 1 do
-        lcd.color(k == on and C.HEAD or C.SEP)
+        lcd.color(k == on and C.HEAD or C.SWTRACK)
         lcd.drawFilledRectangle(bx, yy + int(2 * s) + k * (dot + 4), dot, dot)
       end
     end
