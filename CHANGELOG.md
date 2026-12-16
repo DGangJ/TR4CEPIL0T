@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.0 (in progress)
+- **TPSim** reworked: a pixel 3D quad in the middle follows the sticks (angle style: 90 degrees of roll and yaw,
+  60 degree dive at full forward stick; option `Acro` for rate mode with free flips and rolls), with small stick
+  trails and the exact axis values on each side. Top and bottom bars unchanged (RF state, session, flights,
+  radio battery, arm state, virtual pack timer, date and time). TPTrails stays as it is for real flights.
+- TPSim now has 6 options (EdgeTX 2.11+).
+- `SAFE` in TPSim drawn in a lighter grey, readable in sunlight.
+
 ## v1.2.0 — TR4CE Finder
 - New **TPTrace** widget (page 3): GPS track of the last 3 flights, live map while armed, flight summary after a
   landing, and a **crash finder** with distance/direction from home and a QR code to Google Maps after a

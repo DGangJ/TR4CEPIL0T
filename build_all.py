@@ -103,7 +103,7 @@ def build_widgets(out, v):
     for body, name, folder, desc in (
             (tb, w["trails"], w["trails_dir"], "page 1: gimbal trails, telemetry top bar, flight mode, date and time"),
             (ib, w["inputs"], w["inputs_dir"], "page 2: sticks, pots, gyro, switches and extra telemetry"),
-            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, trails"),
+            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, pixel quad + mini trails"),
             (xb, w.get("trace") if xb else None, w.get("trace_dir"), "page 3: TRACE, GPS track of the last flights + crash finder with QR code"),
             (db, w.get("drone") if db else None, w.get("drone_dir"), "DRONE page: pixel quad that follows the sticks (roll, pitch, yaw, throttle)")):
         if not name:
