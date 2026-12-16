@@ -122,6 +122,18 @@ def build_widgets(out, v):
         d = os.path.join(out, "WIDGETS", folder)
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "main.lua"), "w").write(hdr + body)
+    # radio tools (SYS > Tools, full screen): only in variants that list them; sources in src/tools or local/tools
+    for key, title in (("locator", "TR4CE Locator"), ("rates", "TR4CE Rates")):
+        if key not in v.get("tools", ()):
+            continue
+        src = [p for p in (os.path.join(SRC, "tools", key + "_body.lua"), os.path.join(ROOT, "local", "tools", key + "_body.lua")) if os.path.exists(p)]
+        assert src, "tool source not found: " + key
+        tb2 = open(src[0]).read()
+        hdr = ('local toolName = "TNS|%s|TNE"\n-- %s  (/SCRIPTS/TOOLS/%s.lua)  -  %s\n' % (title, title, title, v["brand"])) + credits("-- ") + (
+               "-- Full-screen radio tool for EdgeTX 2.11+ colour radios (designed on 480x320).\n\n")
+        d = os.path.join(out, "SCRIPTS", "TOOLS")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, title + ".lua"), "w").write(hdr + c + tb2)
 
 
 def build_images(out, v):
