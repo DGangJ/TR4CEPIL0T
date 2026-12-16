@@ -228,7 +228,7 @@ and a photo of the screen.
 
 TR4CEPIL0T is part of **TR4CE**, a small family of dot-matrix projects with the same black, orange and ice look.
 These ones are **not publicly available yet**. If you'd like to try one, get in touch by
-[email](mailto:dgangj@gmail.com) or on [Instagram (@ibassfpv)](https://www.instagram.com/ibassfpv/).
+[email](mailto:dgangj@gmail.com) or on [Instagram (@ibass.fpv)](https://www.instagram.com/ibass.fpv/).
 
 <table>
 <tr>
