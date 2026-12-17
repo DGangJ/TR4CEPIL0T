@@ -145,7 +145,7 @@ local DR_CAM = math.rad(28)                       -- camera elevation (seen from
 local ARM = 1.0
 local ROT = 0.42
 local RC, RS = {}, {}                              -- unit circle for the rotor rings (16 dots)
-for k = 0, 15 do RC[k + 1], RS[k + 1] = math.cos(k * math.pi / 8), math.sin(k * math.pi / 8) end
+for k = 0, 7 do RC[k + 1], RS[k + 1] = math.cos(k * math.pi / 4), math.sin(k * math.pi / 4) end   -- 8 dots: TPSim must stay under the 20000-instruction widget limit
 local TIPS = { { ARM, ARM }, { -ARM, ARM }, { -ARM, -ARM }, { ARM, -ARM } }   -- front right, front left, rear left, rear right
 local BODY = { { 0.28, 0.42 }, { -0.28, 0.42 }, { -0.28, -0.42 }, { 0.28, -0.42 } }
 
@@ -202,23 +202,16 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   exx, exy, eyx, eyy, ezx, ezy = exx - c0x, exy - c0y, eyx - c0x, eyy - c0y, ezx - c0x, ezy - c0y
   local function at(x, y, z) return c0x + exx * x + eyx * y + ezx * z, c0y + exy * x + eyy * y + ezy * z end
   local function dot(x, y, col) fr(math.floor(x / g + 0.5) * g - 1, math.floor(y / g + 0.5) * g - 1, d, d, col) end
-  -- arms: 3 rows of dots (centre bright and solid, sides dimmer and spaced), tips projected with perspective
+  -- arms: one row of dots, tips projected with perspective (kept light: TPSim also draws the bars and trails)
   for _, t in ipairs(TIPS) do
     local tx, ty = proj(t[1], t[2], 0)
-    local ox, oy3 = at(-t[2] * 0.07, t[1] * 0.07, 0)       -- perpendicular half width
-    ox, oy3 = ox - c0x, oy3 - c0y
-    dots(c0x + ox, c0y + oy3, tx + ox, ty + oy3, VALUE, g, d, 2)
-    dots(c0x - ox, c0y - oy3, tx - ox, ty - oy3, VALUE, g, d, 2)
-    dots(c0x, c0y, tx, ty, HEAD, g, d)
+    dots(c0x, c0y, tx, ty, HEAD, g, d, 2)
   end
   -- body: filled plate with a bright outline
-  for y = -0.36, 0.37, 0.18 do
-    for x = -0.16, 0.17, 0.16 do local px, py = at(x, y, 0.06); dot(px, py, CENTER) end
-  end
   local px, py = at(BODY[4][1], BODY[4][2], 0.06)
   for i = 1, 4 do
     local x, y = at(BODY[i][1], BODY[i][2], 0.06)
-    dots(px, py, x, y, HEAD, g, d)
+    dots(px, py, x, y, HEAD, g, d, 2)
     px, py = x, y
   end
   -- battery strapped on top: a raised box (top outline + vertical edges)
@@ -226,9 +219,7 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   px, py = at(bat[4][1], bat[4][2], 0.34)
   for i = 1, 4 do
     local x, y = at(bat[i][1], bat[i][2], 0.34)
-    local lx, ly = at(bat[i][1], bat[i][2], 0.1)
-    dots(lx, ly, x, y, DIMVAL, g, d)
-    dots(px, py, x, y, VALUE, g, d)
+    dots(px, py, x, y, VALUE, g, d, 2)
     px, py = x, y
   end
   -- rotors: ring of dots + spinning prop (front pair in the accent colour). Each ring is projected from
@@ -237,12 +228,10 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   for i, t in ipairs(TIPS) do
     local col = (i <= 2) and ORANGE or VALUE
     local ox, oy2 = proj(t[1], t[2], 0.1)
-    local ux, uy = proj(t[1] + ROT, t[2], 0.1)
-    local vx, vy = proj(t[1], t[2] + ROT, 0.1)
-    ux, uy, vx, vy = ux - ox, uy - oy2, vx - ox, vy - oy2
+    local ux, uy, vx, vy = exx * ROT, exy * ROT, eyx * ROT, eyy * ROT   -- ring axes: linear is enough at this size
     local ry = math.abs(uy) + math.abs(vy) + g      -- ring fully inside the band: no per dot clip test
     local f = (oy2 - ry >= CT and oy2 + ry <= CB) and fr0 or fr
-    for k = 1, 16 do
+    for k = 1, 8 do
       f(floor((ox + ux * RC[k] + vx * RS[k]) / g + 0.5) * g - 1,
          floor((oy2 + uy * RC[k] + vy * RS[k]) / g + 0.5) * g - 1, d, d, col)
     end
