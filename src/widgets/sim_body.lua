@@ -10,7 +10,7 @@ local options = {
   { "StickMode", VALUE, 2, 1, 4 },                                       -- radio stick mode (1 to 4)
   SWITCH and { "ArmSw", SWITCH, 0 } or { "ArmSw", SOURCE, 0 },           -- arming switch position (default: SA > 0)
   { "PackTime", VALUE, 4, 1, 15 },                                       -- virtual pack length in minutes
-  { "Acro", BOOL, 0 },                                                   -- quad: 0 = angle (90 deg at full stick), 1 = acro rates
+  { "Acro", BOOL, 0 },                                                   -- quad: 0 = angle (78 deg roll at full stick), 1 = acro rates
 }
 
 local AXIS_LABEL = { rud = "YAW", thr = "THR", ail = "ROLL", ele = "PITCH" }
@@ -60,9 +60,11 @@ end
 local function drawGrid(cx, cy, R, g)
   local step = 4
   local r = R - R % step
+  local f, x0, sx = lcd.drawFilledRectangle, cx - r * g, step * g
+  local nx = 2 * r / step
   for gy = -r, r, step do
-    local py = cy + gy * g
-    for gx = -r, r, step do lcd.drawFilledRectangle(cx + gx * g, py, 2, 2, GRID) end
+    local py, px = cy + gy * g, x0
+    for _ = 0, nx do f(px, py, 2, 2, GRID); px = px + sx end
   end
 end
 
@@ -82,15 +84,18 @@ local function drawTrail(widget, gi, cx, cy, R, g, d, hd)
   local n, sh = widget.n, widget.shades
   drawCross(cx, cy, R, g)
   lcd.drawFilledRectangle(cx - 1, cy - 1, 3, 3, CENTER)
-  for age = widget.count, 1, -1 do
-    local idx = (widget.head - age) % n + 1
-    local px = cx + math.floor(widget.hx[idx][gi] * R + 0.5) * g
-    local py = cy - math.floor(widget.hy[idx][gi] * R + 0.5) * g
-    if age == 1 then
-      lcd.drawFilledRectangle(px - math.floor(hd / 2), py - math.floor(hd / 2), hd, hd, widget.headCol or HEAD)
-    else
-      lcd.drawFilledRectangle(px - math.floor(d / 2), py - math.floor(d / 2), d, d, sh[age])
-    end
+  local f, hx, hy, head = lcd.drawFilledRectangle, widget.hx, widget.hy, widget.head
+  local h2 = d - d % 2; h2 = h2 / 2
+  for age = widget.count, 2, -1 do
+    local idx = (head - age) % n + 1
+    local x, y = hx[idx][gi] * R + 0.5, hy[idx][gi] * R + 0.5
+    f(cx + (x - x % 1) * g - h2, cy - (y - y % 1) * g - h2, d, d, sh[age])
+  end
+  if widget.count >= 1 then
+    local idx = (head - 1) % n + 1
+    local px = cx + math.floor(hx[idx][gi] * R + 0.5) * g
+    local py = cy - math.floor(hy[idx][gi] * R + 0.5) * g
+    lcd.drawFilledRectangle(px - math.floor(hd / 2), py - math.floor(hd / 2), hd, hd, widget.headCol or HEAD)
   end
 end
 
@@ -126,11 +131,11 @@ end
 -- ---------------------------------------------------------------- refresh
 -- ---------------------------------------------------------------- DRONE page: pixel quad that follows the sticks
 -- A small 3D quad (plate, arms, battery, motors, spinning props) seen from behind and above, drawn on a dot grid.
--- Angle style: full roll = 90 degrees to each side;
+-- Angle style: full roll = 78 degrees to each side;
 -- stick forward: a 60 degree dive; stick back, nose up: top view; full yaw = 90 degrees.
 -- Everything returns to level when the sticks centre (option Acro: rate mode instead). Throttle lifts the quad over its shadow and spins the
 -- props faster. No images: every frame is a few dozen projected points.
-local DR_ROLL, DR_YAW = 90, 90                    -- degrees at full stick
+local DR_ROLL, DR_YAW = 78, 90                    -- degrees at full stick (roll stops short of knife edge)
 local DR_DIVE = 60                                -- nose down at full forward pitch (still reads as flying forward)
 -- Acro option: the sticks set rotation rates instead (free flips, rolls and spins), level again when centred
 local DR_RATE_RP, DR_RATE_Y = 420, 300           -- degrees per second at full stick (roll and pitch, yaw)
@@ -145,7 +150,7 @@ local DR_CAM = math.rad(28)                       -- camera elevation (seen from
 local ARM = 1.0
 local ROT = 0.42
 local RC, RS = {}, {}                              -- unit circle for the rotor rings (16 dots)
-for k = 0, 7 do RC[k + 1], RS[k + 1] = math.cos(k * math.pi / 4), math.sin(k * math.pi / 4) end   -- 8 dots: TPSim must stay under the 20000-instruction widget limit
+for k = 0, 15 do RC[k + 1], RS[k + 1] = math.cos(k * math.pi / 8), math.sin(k * math.pi / 8) end
 local TIPS = { { ARM, ARM }, { -ARM, ARM }, { -ARM, -ARM }, { ARM, -ARM } }   -- front right, front left, rear left, rear right
 local BODY = { { 0.28, 0.42 }, { -0.28, 0.42 }, { -0.28, -0.42 }, { 0.28, -0.42 } }
 
@@ -157,16 +162,29 @@ local fr0 = lcd.drawFilledRectangle
 local CT, CB = 0, 999                             -- vertical clip: the quad never covers the top bar or readouts
 local function fr(x, y, w, h, c) if y >= CT and y <= CB then fr0(x, y, w, h, c) end end
 local floor = math.floor
+local PK, PK0 = 1, 1                              -- perspective factor of the last projection, and of the centre
 local function dots(ax, ay, bx, by, col, g, d, gap)
-  local ig = 1 / g                                  -- work in grid units: one floor per axis per dot
+  -- grid units, x - x % 1 instead of floor(): same dots, fewer VM instructions (EdgeTX widget limit)
+  local ig = 1 / g
   ax, ay, bx, by = ax * ig + 0.5, ay * ig + 0.5, bx * ig + 0.5, by * ig + 0.5
   local dx, dy = bx - ax, by - ay
-  local n = floor(math.max(math.abs(dx), math.abs(dy)) / (gap or 1) + 0.5)
+  local n = (dx < 0 and -dx or dx)
+  local m = (dy < 0 and -dy or dy)
+  if m > n then n = m end
+  n = n / (gap or 1) + 0.5; n = n - n % 1
   if n < 1 then n = 1 end
   local sx, sy = dx / n, dy / n
+  local y0, y1 = (ay - ay % 1) * g - 1, (by - by % 1) * g - 1
+  if y0 >= CT and y0 <= CB and y1 >= CT and y1 <= CB then   -- whole line inside the band: no per dot clip
+    for _ = 0, n do
+      fr0((ax - ax % 1) * g - 1, (ay - ay % 1) * g - 1, d, d, col)
+      ax, ay = ax + sx, ay + sy
+    end
+    return
+  end
   for _ = 0, n do
-    local y = floor(ay) * g - 1
-    if y >= CT and y <= CB then fr0(floor(ax) * g - 1, y, d, d, col) end
+    local y = (ay - ay % 1) * g - 1
+    if y >= CT and y <= CB then fr0((ax - ax % 1) * g - 1, y, d, d, col) end
     ax, ay = ax + sx, ay + sy
   end
 end
@@ -185,6 +203,7 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
     local y2, z2 = y * cp - z1 * sp, y * sp + z1 * cp
     local x3, y3 = x1 * cyw - y2 * syw, x1 * syw + y2 * cyw
     local k = size / (1 + (y3 * ce - z2 * se) * 0.18)   -- forward = further from the camera (behind and above)
+    PK = k
     return cx + x3 * k, oy - (z2 * ce + y3 * se) * k     -- and higher on the screen
   end
   -- shadow on the ground: an ellipse of dotted lines, smaller as the quad climbs
@@ -196,22 +215,37 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   end
   -- local axes at the centre (linear: enough for the small body parts)
   local c0x, c0y = proj(0, 0, 0)
+  PK0 = PK
   local exx, exy = proj(1, 0, 0)
   local eyx, eyy = proj(0, 1, 0)
   local ezx, ezy = proj(0, 0, 1)
   exx, exy, eyx, eyy, ezx, ezy = exx - c0x, exy - c0y, eyx - c0x, eyy - c0y, ezx - c0x, ezy - c0y
   local function at(x, y, z) return c0x + exx * x + eyx * y + ezx * z, c0y + exy * x + eyy * y + ezy * z end
-  local function dot(x, y, col) fr(math.floor(x / g + 0.5) * g - 1, math.floor(y / g + 0.5) * g - 1, d, d, col) end
-  -- arms: one row of dots, tips projected with perspective (kept light: TPSim also draws the bars and trails)
+  local ig = 1 / g
+  local function dot(x, y, col) x, y = x * ig + 0.5, y * ig + 0.5; fr((x - x % 1) * g - 1, (y - y % 1) * g - 1, d, d, col) end
+  -- arms: 3 rows of dots (centre bright and solid, sides dimmer and spaced), tips projected with perspective
   for _, t in ipairs(TIPS) do
     local tx, ty = proj(t[1], t[2], 0)
-    dots(c0x, c0y, tx, ty, HEAD, g, d, 2)
+    local ox, oy3 = at(-t[2] * 0.07, t[1] * 0.07, 0)       -- perpendicular half width
+    ox, oy3 = ox - c0x, oy3 - c0y
+    dots(c0x + ox, c0y + oy3, tx + ox, ty + oy3, VALUE, g, d, 2)
+    dots(c0x - ox, c0y - oy3, tx - ox, ty - oy3, VALUE, g, d, 2)
+    dots(c0x, c0y, tx, ty, HEAD, g, d)
   end
   -- body: filled plate with a bright outline
+  do                                               -- same 5 x 3 grid of points, stepped instead of projected one by one
+    local rx, ry = at(-0.16, -0.36, 0.06)
+    local sxx, sxy, syx, syy = exx * 0.16, exy * 0.16, eyx * 0.18, eyy * 0.18
+    for _ = 1, 5 do
+      local px, py = rx, ry
+      for _ = 1, 3 do dot(px, py, CENTER); px, py = px + sxx, py + sxy end
+      rx, ry = rx + syx, ry + syy
+    end
+  end
   local px, py = at(BODY[4][1], BODY[4][2], 0.06)
   for i = 1, 4 do
     local x, y = at(BODY[i][1], BODY[i][2], 0.06)
-    dots(px, py, x, y, HEAD, g, d, 2)
+    dots(px, py, x, y, HEAD, g, d)
     px, py = x, y
   end
   -- battery strapped on top: a raised box (top outline + vertical edges)
@@ -219,7 +253,9 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   px, py = at(bat[4][1], bat[4][2], 0.34)
   for i = 1, 4 do
     local x, y = at(bat[i][1], bat[i][2], 0.34)
-    dots(px, py, x, y, VALUE, g, d, 2)
+    local lx, ly = at(bat[i][1], bat[i][2], 0.1)
+    dots(lx, ly, x, y, DIMVAL, g, d)
+    dots(px, py, x, y, VALUE, g, d)
     px, py = x, y
   end
   -- rotors: ring of dots + spinning prop (front pair in the accent colour). Each ring is projected from
@@ -228,12 +264,17 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   for i, t in ipairs(TIPS) do
     local col = (i <= 2) and ORANGE or VALUE
     local ox, oy2 = proj(t[1], t[2], 0.1)
-    local ux, uy, vx, vy = exx * ROT, exy * ROT, eyx * ROT, eyy * ROT   -- ring axes: linear is enough at this size
+    -- ring axes: the centre axes scaled by this rotor's perspective (same look, 2 projections fewer per rotor)
+    local q = PK / PK0 * ROT
+    local ux, uy, vx, vy = exx * q, exy * q, eyx * q, eyy * q
     local ry = math.abs(uy) + math.abs(vy) + g      -- ring fully inside the band: no per dot clip test
     local f = (oy2 - ry >= CT and oy2 + ry <= CB) and fr0 or fr
-    for k = 1, 8 do
-      f(floor((ox + ux * RC[k] + vx * RS[k]) / g + 0.5) * g - 1,
-         floor((oy2 + uy * RC[k] + vy * RS[k]) / g + 0.5) * g - 1, d, d, col)
+    local gx, gy, gux, guy, gvx, gvy = ox * ig + 0.5, oy2 * ig + 0.5, ux * ig, uy * ig, vx * ig, vy * ig
+    local rc, rs = RC, RS
+    for k = 1, 16 do
+      local c, sn = rc[k], rs[k]
+      local x, y = gx + gux * c + gvx * sn, gy + guy * c + gvy * sn
+      f((x - x % 1) * g - 1, (y - y % 1) * g - 1, d, d, col)
     end
     local mx, my = floor(ox / g + 0.5) * g - 1, floor(oy2 / g + 0.5) * g - 1   -- motor bell: 2 x 2 dots
     f(mx, my, d, d, HEAD); f(mx + g, my, d, d, HEAD); f(mx, my + g, d, d, HEAD); f(mx + g, my + g, d, d, HEAD)
