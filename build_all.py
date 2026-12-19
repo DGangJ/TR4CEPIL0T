@@ -122,10 +122,9 @@ def build_widgets(out, v):
         d = os.path.join(out, "WIDGETS", folder)
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "main.lua"), "w").write(hdr + body)
-    # radio tools (SYS > Tools, full screen): only in variants that list them; sources in src/tools or local/tools
-    for key, title in (("locator", "TR4CE Locator"), ("rates", "TR4CE Rates")):
-        if key not in v.get("tools", ()):
-            continue
+    # radio tools (SYS > Tools, full screen): only in variants that list them as (key, title);
+    # sources in src/tools/<key>_body.lua or local/tools/<key>_body.lua
+    for key, title in v.get("tools", ()):
         src = [p for p in (os.path.join(SRC, "tools", key + "_body.lua"), os.path.join(ROOT, "local", "tools", key + "_body.lua")) if os.path.exists(p)]
         assert src, "tool source not found: " + key
         tb2 = open(src[0]).read()
