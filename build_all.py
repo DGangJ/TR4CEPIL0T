@@ -103,7 +103,7 @@ def build_widgets(out, v):
     for body, name, folder, desc in (
             (tb, w["trails"], w["trails_dir"], "page 1: gimbal trails, telemetry top bar, flight mode, date and time"),
             (ib, w["inputs"], w["inputs_dir"], "page 2: sticks, pots, gyro, switches and extra telemetry"),
-            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, trails"),
+            (sb, w.get("sim"), w.get("sim_dir"), "simulator page: RF state, session, flights, virtual pack, pixel quad + mini trails"),
             (xb, w.get("trace") if xb else None, w.get("trace_dir"), "page 3: TRACE, GPS track of the last flights + crash finder with QR code"),
             (db, w.get("drone") if db else None, w.get("drone_dir"), "DRONE page: pixel quad that follows the sticks (roll, pitch, yaw, throttle)")):
         if not name:
@@ -122,6 +122,17 @@ def build_widgets(out, v):
         d = os.path.join(out, "WIDGETS", folder)
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "main.lua"), "w").write(hdr + body)
+    # radio tools (SYS > Tools, full screen): only in variants that list them as (key, title);
+    # sources in src/tools/<key>_body.lua or local/tools/<key>_body.lua
+    for key, title in v.get("tools", ()):
+        src = [p for p in (os.path.join(SRC, "tools", key + "_body.lua"), os.path.join(ROOT, "local", "tools", key + "_body.lua")) if os.path.exists(p)]
+        assert src, "tool source not found: " + key
+        tb2 = open(src[0]).read()
+        hdr = ('local toolName = "TNS|%s|TNE"\n-- %s  (/SCRIPTS/TOOLS/%s.lua)  -  %s\n' % (title, title, title, v["brand"])) + credits("-- ") + (
+               "-- Full-screen radio tool for EdgeTX 2.11+ colour radios (designed on 480x320).\n\n")
+        d = os.path.join(out, "SCRIPTS", "TOOLS")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, title + ".lua"), "w").write(hdr + c + tb2)
 
 
 def build_images(out, v):
