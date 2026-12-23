@@ -175,7 +175,7 @@ local function refresh(widget, event, touchState)
   local x0 = z.x + 12
   local w0 = math.floor(z.w * 0.48) - 16
   local y = sepY + 8
-  local groups = { { "STICKS", widget.sticks, VALUE }, { "POTS", widget.pots, VALUE }, { "GYRO", widget.gyro, ORANGE } }
+  local groups = { { "STICKS", widget.sticks, VALUE }, { "POTS", widget.pots, VALUE }, { "GYRO", widget.gyro, VIVID } }
   for _, grp in ipairs(groups) do
     local list = grp[2]
     if #list > 0 and y <= yMax then

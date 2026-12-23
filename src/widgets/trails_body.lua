@@ -213,7 +213,7 @@ local function drawClock(widget, z, ly, vy, g, bd)
     local x = right - dotWidth(clk, g)
     lcd.drawText(x, ly, "TIME", SMLSIZE + LABEL)
     local dte = dateText()
-    dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, ORANGE)
+    dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, VIVID)
     dotText(clk, x, vy, g, bd, VALUE)
   else
     local t = (show == 1) and t1 or model.getTimer(1)
@@ -223,7 +223,7 @@ local function drawClock(widget, z, ly, vy, g, bd)
     local name = (t and t.name and t.name ~= "") and string.upper(t.name) or ((show == 1) and "FLIGHT" or "PACK")
     lcd.drawText(x, ly, name, SMLSIZE + LABEL)
     local tag = (show == 1) and "T1" or "T2"
-    dotText(tag, right - dotWidth(tag, 3), ly + 1, 3, 2, ORANGE)
+    dotText(tag, right - dotWidth(tag, 3), ly + 1, 3, 2, VIVID)
     dotText(txt, x, vy, g, bd, HEAD)
   end
 end

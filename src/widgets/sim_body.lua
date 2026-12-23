@@ -258,7 +258,7 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   -- its centre and two axes (3 projections instead of 16)
   local spin = widget.spin
   for i, t in ipairs(TIPS) do
-    local col = (i <= 2) and ORANGE or VALUE
+    local col = (i <= 2) and VIVID or VALUE
     local ox, oy2 = proj(t[1], t[2], 0.1)
     -- ring axes: the centre axes scaled by this rotor's perspective (same look, 2 projections fewer per rotor)
     local q = PK / PK0 * ROT
@@ -323,7 +323,7 @@ local function refresh(widget, event, touchState)
   -- ---------- top
   local ty = z.y + 6
   local name = modelName()
-  local P = compact and { 0.36, 0.50, 0.70 } or { 0.40, 0.55, 0.75 }
+  local P = compact and { 0.36, 0.50, 0.70 } or { 0.40, 0.55, 0.73 }
   local maxW = math.floor(z.w * P[1]) - 24
   local mg = tg
   while mg > 2 and dotWidth(name, mg) > maxW do mg = mg - 1 end
@@ -346,10 +346,10 @@ local function refresh(widget, event, touchState)
     local chg = charging(tv)
     local col = txCol(pct, chg)
     local ptxt = string.format("%d", pct)
-    item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "USB CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
+    item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
          pct < 30 and not chg and blinkOff)
     if chg and (now % 100) < 70 then
-      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, ORANGE)
+      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, VIVID)
     end
   end
   local sepY = ty + lh + 3 + 5 * tg + 8
@@ -363,7 +363,7 @@ local function refresh(widget, event, touchState)
 
   local armTxt = armed and "ARMED" or "SAFE"
   lcd.drawText(z.x + 18, ly, "ARM", SMLSIZE + LABEL)
-  dotText(armTxt, z.x + 18, vy, bg, bd, armed and ORANGE or LABEL)   -- SAFE stays readable in sunlight (6.9:1)
+  dotText(armTxt, z.x + 18, vy, bg, bd, armed and VIVID or LABEL)   -- SAFE stays readable in sunlight (6.9:1)
 
   local pk = mmss(widget.pack / 100)
   local px = z.x + math.floor((z.w - dotWidth(pk, bg)) / 2)
@@ -380,7 +380,7 @@ local function refresh(widget, event, touchState)
   local kx = right - dotWidth(clk, bg)
   if z.w >= 400 then lcd.drawText(kx, ly, "TIME", SMLSIZE + LABEL) end   -- compact: the date alone
   local dte = dateText()
-  dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, ORANGE)
+  dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, VIVID)
   dotText(clk, kx, vy, bg, bd, VALUE)
 
 

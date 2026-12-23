@@ -26,6 +26,7 @@ local CROSS    = lcd.RGB(36, 44, 48)     -- crosshair of the stick views
 local GREEN    = lcd.RGB(80, 220, 120)   -- RF off (TPSim)
 local LOSTLINE = lcd.RGB(130, 55, 35)    -- home to crash line (TPTrace)
 local WARNTXT  = AMBER                   -- warning colour for small text (AMBER itself only as a block on paper)
+local VIVID    = ORANGE                  -- accent for big dots and shapes (on paper: brighter than the text accent)
 local LIGHT    = false                   -- light palette in use (see themeSync)
 
 -- default trail colour (cyan) and conversion of an EdgeTX colour to R, G, B
@@ -41,6 +42,9 @@ local function rgbOf(c)
   local r5 = math.floor(math.floor(v / 2048) % 32 * 255 / 31 + 0.5)
   local g6 = math.floor(math.floor(v / 32) % 64 * 255 / 63 + 0.5)
   local b5 = math.floor(v % 32 * 255 / 31 + 0.5)
+  -- 24 bits or fewer = RGB888; anything above (or negative: 32-bit integers on the radio) carries RGB565 on top.
+  -- No comparison with the full value: its low 16 bits hold flags that differ between EdgeTX versions.
+  if c < 0 or c >= 16777216 then return r5, g6, b5 end
   if v ~= 0 and lcd.RGB(r5, g6, b5) == c then return r5, g6, b5 end
   if lcd.RGB(r8, g8, b8) == c then return r8, g8, b8 end
   if c < 16777216 or v < 256 then return r8, g8, b8 end
@@ -93,26 +97,32 @@ local function themeLight()
   return math.floor(c / 65536) % 65536 == math.floor(PAPER / 65536) % 65536 or c == 0xEEF4F5
 end
 
--- r, g, b darkened (same hue) until it reaches 4.5:1 on the paper; dark colours come back unchanged
-local function inkRGB(r, g, b)
+-- r, g, b darkened (same hue) until its luminance is under maxL: 0.158 = 4.5:1 on the paper (text, default),
+-- 0.263 = 3:1 (big dots and shapes). Dark colours come back unchanged.
+local function inkRGB(r, g, b, maxL)
+  maxL = maxL or 0.158
   local function lum(v) v = v / 255; return (v <= 0.03928) and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
   local k = 1
-  while k > 0.1 and 0.2126 * lum(r * k) + 0.7152 * lum(g * k) + 0.0722 * lum(b * k) > 0.158 do k = k - 0.03 end
+  while k > 0.1 and 0.2126 * lum(r * k) + 0.7152 * lum(g * k) + 0.0722 * lum(b * k) > maxL do k = k - 0.03 end
   return math.floor(r * k), math.floor(g * k), math.floor(b * k)
 end
 
 -- call at the start of refresh(): follows the theme and sets the accent (its ink version on paper).
 -- Returns true when the palette differs from the one this widget last used (cached trail shades must be rebuilt).
-local INK_SRC, INK = nil, nil
+local INK_SRC, INK, INK_BIG = nil, nil, nil
 local function themeSync(widget, o)
   local light = themeLight()
   if light ~= LIGHT then setPalette(light) end
   local acc = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT
   if light then
-    if INK_SRC ~= acc then INK_SRC, INK = acc, lcd.RGB(inkRGB(rgbOf(acc))) end
-    acc = INK
+    if INK_SRC ~= acc then
+      local r, g, b = rgbOf(acc)
+      INK_SRC, INK, INK_BIG = acc, lcd.RGB(inkRGB(r, g, b)), lcd.RGB(inkRGB(r, g, b, 0.263))
+    end
+    ORANGE, VIVID = INK, INK_BIG
+  else
+    ORANGE, VIVID = acc, acc
   end
-  ORANGE = acc
   local changed = widget.light ~= light
   widget.light = light
   return changed
@@ -462,7 +472,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
          pct < 30 and not chg and blinkOff)
     -- pulsing accent bolt to the left of the percentage
     if chg and (getTime() % 100) < 70 then
-      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, ORANGE)
+      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, VIVID)
     end
   end
 

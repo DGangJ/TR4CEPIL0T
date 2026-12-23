@@ -677,7 +677,7 @@ local function drawMap(tr, v, x0, top, x1, bot, now, lost)
   -- the pin waits at the last fix; a mini drone flies the path while it draws (and sits on the live position)
   if tr.armed then drone(v.lx, v.ly, HEAD)
   else
-    pin(v.lx, v.ly, ORANGE)
+    pin(v.lx, v.ly, VIVID)
     if not done and shown > 0 then drone(list[shown * 3 - 2], list[shown * 3 - 1], HEAD) end
   end
   local nx, ny = x0 + 2, top + 2

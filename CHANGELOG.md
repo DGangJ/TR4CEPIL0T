@@ -5,6 +5,8 @@
   with it they switch to the light palette, with any other theme they keep the black look, draw call for draw call.
 - On paper, amber warnings become solid blocks, custom accent / trail colours are darkened to stay readable, and the
   TPTrace QR code always keeps black modules on a light background.
+- TPSim: the `USB CHG %` label no longer runs into `FLIGHTS` while the radio is charging.
+- Custom colours are decoded correctly whatever flags the EdgeTX version stores with them.
 
 ## v1.3.0 — TR4CE Sim
 - **TPSim** reworked: a pixel 3D quad in the middle follows the sticks (angle style: 78 degrees of roll and 90 of yaw,
