@@ -258,11 +258,11 @@ local function qrJob(tr, j, units)
   return true, used
 end
 
-local QR_LIGHT = lcd.RGB(230, 240, 242)
+local QR_LIGHT, QR_DARK = lcd.RGB(230, 240, 242), lcd.RGB(0, 0, 0)   -- never from the palette: phones need dark on light
 local function drawQr(runs, x, y, px)
-  lcd.drawFilledRectangle(x - 2 * px, y - 2 * px, (QR_N + 4) * px, (QR_N + 4) * px, QR_LIGHT)   -- quiet zone
+  lcd.drawFilledRectangle(x - 2 * px, y - 2 * px, (QR_N + 4) * px, (QR_N + 4) * px, LIGHT and ONALARM or QR_LIGHT)   -- quiet zone
   for k = 1, #runs, 3 do
-    lcd.drawFilledRectangle(x + runs[k] * px, y + runs[k + 1] * px, runs[k + 2] * px, px, BG)
+    lcd.drawFilledRectangle(x + runs[k] * px, y + runs[k + 1] * px, runs[k + 2] * px, px, QR_DARK)
   end
 end
 
@@ -309,11 +309,6 @@ local function projectJob(tr, j, units)
   if j.k <= n then return false, used end
   -- drawing list: at most TR_DRAW dots, colour fading from home to the last fix (a few dots per step)
   if not j.dots then
-    j.shade = {}
-    for k = 1, 8 do
-      local t = (k / 8) ^ 1.6
-      j.shade[k] = lcd.RGB(math.floor(45 + 85 * t), math.floor(60 + 140 * t), math.floor(70 + 140 * t))
-    end
     j.dots, j.di, j.step = {}, 2, math.max(1, math.ceil((n - 1) / TR_DRAW))
     return false, used + 3
   end
@@ -323,7 +318,7 @@ local function projectJob(tr, j, units)
     dots[#dots + 1] = j.px[i]; dots[#dots + 1] = j.py[i]
     local recent = i - 1 > tr.n - math.max(2, math.ceil(TR_RECENT * TR_EVERY / (tr.every or TR_EVERY)))
     if recent and not j.rf then j.rf = #dots / 3 + 1 end
-    dots[#dots + 1] = recent and HEAD or j.shade[math.max(1, math.ceil((i - 1) / (n - 1) * 8))]
+    dots[#dots + 1] = recent and 9 or math.max(1, math.ceil((i - 1) / (n - 1) * 8))   -- index in PATHCOL
     j.di = (i < n and i + j.step > n) and n or (i + j.step)   -- the last fix is always in the list
     used = used + 0.25
   end
@@ -338,10 +333,10 @@ local function projectJob(tr, j, units)
   tr.view = { dots = dots, rf = j.rf or (#dots / 3 + 1), hx = j.px[1], hy = j.py[1], lx = j.px[n], ly = j.py[n],
               sw = math.floor(scale * j.sc + 0.5), slabel = trMetres(scale),
               d = trMetres(d), dir = dir, deg = deg, lat = tr.lat[tr.n], lon = tr.lon[tr.n],
-              rows = { { "FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), HEAD },
-                       { "DISTANCE", trMetres(tr.dist), VALUE },
-                       { "MAX FROM HOME", trMetres(tr.maxd), VALUE },
-                       { "LANDED", trMetres(d) .. " " .. dir, VALUE } } }
+              rows = { { "FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60) },
+                       { "DISTANCE", trMetres(tr.dist) },
+                       { "MAX FROM HOME", trMetres(tr.maxd) },
+                       { "LANDED", trMetres(d) .. " " .. dir } } }
   return true, used + 20
 end
 
@@ -636,7 +631,20 @@ end
 
 -- map in the box x0..x1 / top..bot. The path draws itself from home to the last fix (TR_ANIM):
 -- line style: the pin follows the drawn end; dotted style: a bigger dot leads and the pin waits at the end
+-- path colours: 1..8 fade from home to the last fix, 9 = the last seconds. Rebuilt when the palette changes.
+local PATHCOL = {}
+local function pathColours()
+  if PATHCOL.light == LIGHT then return end
+  for k = 1, 8 do
+    local t = (k / 8) ^ 1.6
+    if LIGHT then PATHCOL[k] = lcd.RGB(math.floor(169 - 155 * t), math.floor(184 - 84 * t), math.floor(189 - 73 * t))
+    else PATHCOL[k] = lcd.RGB(math.floor(45 + 85 * t), math.floor(60 + 140 * t), math.floor(70 + 140 * t)) end
+  end
+  PATHCOL[9], PATHCOL.light = HEAD, LIGHT
+end
+
 local function drawMap(tr, v, x0, top, x1, bot, now, lost)
+  pathColours()
   local list, step = v.dots, 3
   if TR_DOTS then
     if not buildPts(v) then
@@ -649,14 +657,14 @@ local function drawMap(tr, v, x0, top, x1, bot, now, lost)
   if v.anim then shown = math.min(nd, math.floor(nd * (now - v.anim) / TR_ANIM)) end
   local done = shown >= nd
   if done and #list > 0 then v.anim = nil end
-  if lost and done then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, lcd.RGB(130, 55, 35)) end
+  if lost and done then lcd.drawLine(v.hx, v.hy, v.lx, v.ly, DOTTED, LOSTLINE) end
   if TR_DOTS then
-    for k = 1, shown * 3, 3 do lcd.drawFilledRectangle(list[k] - 1, list[k + 1] - 1, 3, 3, list[k + 2]) end
+    for k = 1, shown * 3, 3 do lcd.drawFilledRectangle(list[k] - 1, list[k + 1] - 1, 3, 3, PATHCOL[list[k + 2]]) end
   else
     local ax, ay = v.hx, v.hy                           -- continuous line from home to the last fix
     local rk = (v.rf - 1) * 3 + 1                       -- the last seconds: brighter (HEAD) and 3 px thick
     for k = 1, shown * 3, 3 do
-      local bx, by, c = list[k], list[k + 1], list[k + 2]
+      local bx, by, c = list[k], list[k + 1], PATHCOL[list[k + 2]]
       lcd.drawLine(ax, ay, bx, by, SOLID, c)
       lcd.drawLine(ax + 1, ay, bx + 1, by, SOLID, c)
       lcd.drawLine(ax, ay + 1, bx, by + 1, SOLID, c)
@@ -712,7 +720,7 @@ local function drawPage(widget, z, top, bot, lh, full)
   local by = bot + 6
   local nsl = #SL.order
   if tr.armed then
-    if tr.lossT then lcd.drawText(z.x + 12, by, "NO TELEMETRY: STILL RECORDING", SMLSIZE + AMBER)
+    if tr.lossT then lcd.drawText(z.x + 12, by, "NO TELEMETRY: STILL RECORDING", SMLSIZE + WARNTXT)
     else lcd.drawText(z.x + 12, by, "RECORDING", SMLSIZE + ORANGE) end
   elseif tr.show then
     local idx = tr.fromFile and (widget.idx or 1) or 1
@@ -753,7 +761,7 @@ local function drawPage(widget, z, top, bot, lh, full)
   local y = top
   if tr.armed then
     local secs = math.floor((now - (tr.t0 or now)) / 100)
-    lcd.drawText(px0, y, tr.lossT and "NO TELEMETRY" or "RECORDING", SMLSIZE + (tr.lossT and AMBER or ORANGE)); y = y + lh + 8
+    lcd.drawText(px0, y, tr.lossT and "NO TELEMETRY" or "RECORDING", SMLSIZE + (tr.lossT and WARNTXT or ORANGE)); y = y + lh + 8
     y = field("FLIGHT", string.format("%02d:%02d", math.floor(secs / 60), secs % 60), px0, y, cp, HEAD, lh)
     y = field("FROM HOME", v.d .. " " .. v.dir, px0, y, cp, VALUE, lh)
     field("DISTANCE", trMetres(tr.dist), px0, y, cp, VALUE, lh)
@@ -773,10 +781,10 @@ local function drawPage(widget, z, top, bot, lh, full)
     local c2 = px0 + math.floor(pw / 2) + 4
     local cs = cp - 1
     local r = v.rows
-    field(r[1][1], r[1][2], px0, y, cs, r[1][3], lh)
-    y = field(r[2][1], r[2][2], c2, y, cs, r[2][3], lh)
-    field(compact and "MAX" or "MAX HOME", r[3][2], px0, y, cs, r[3][3], lh)
-    y = field(r[4][1], r[4][2], c2, y, cs, r[4][3], lh) + 2
+    field(r[1][1], r[1][2], px0, y, cs, HEAD, lh)
+    y = field(r[2][1], r[2][2], c2, y, cs, VALUE, lh)
+    field(compact and "MAX" or "MAX HOME", r[3][2], px0, y, cs, VALUE, lh)
+    y = field(r[4][1], r[4][2], c2, y, cs, VALUE, lh) + 2
   end
   -- QR code of the last position, as big as the space allows
   local px = math.floor(math.min(bot - y, pw) / (QR_N + 4))

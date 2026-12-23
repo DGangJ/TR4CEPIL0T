@@ -14,14 +14,11 @@ local options = {
 }
 
 local AXIS_LABEL = { rud = "YAW", thr = "THR", ail = "ROLL", ele = "PITCH" }
-local GREEN = lcd.RGB(80, 220, 120)
 
 local function setup(widget, options)
   widget.options = options
   widget.n = TRAIL_N
-  local r, g, b = rgbOf(options.TrailCol or TRAIL_DEFAULT)
-  widget.shades = makeShades(TRAIL_N, r, g, b)
-  widget.headCol = HEAD                 -- the stick dot stays ice white; only the trail takes the colour
+  trailShades(widget, TRAIL_N)
   widget.hx, widget.hy = {}, {}
   widget.head, widget.count, widget.last = 0, 0, 0
   widget.t0 = widget.t0 or getTime()          -- session start
@@ -68,7 +65,6 @@ local function drawGrid(cx, cy, R, g)
   end
 end
 
-local CROSS = lcd.RGB(36, 44, 48)
 local function drawCross(cx, cy, R, g)
   local L = R * g
   lcd.drawLine(cx - L, cy, cx + L, cy, DOTTED, CROSS)
@@ -292,7 +288,11 @@ local function refresh(widget, event, touchState)
   if event ~= nil then z = { x = 0, y = 0, w = LCD_W, h = LCD_H } end
   sample(widget)
   local o = widget.options
-  ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT
+  if themeSync(widget, o) then                         -- black or paper look, accent colour
+    trailShades(widget, TRAIL_N)
+    lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)    -- theme change: this frame only rebuilds the colours (CPU limit)
+    return
+  end
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, { Alerts = 1 })
   local compact = z.w < 400
@@ -372,6 +372,7 @@ local function refresh(widget, event, touchState)
   if widget.pack <= 3000 then pcol = AMBER end
   if widget.pack == 0 then pcol = RED end
   if widget.pack == 0 then alarmText(pk, px, vy, bg, bd, blinkOff)
+  elseif pcol == AMBER then warnText(pk, px, vy, bg, bd)
   else dotText(pk, px, vy, bg, bd, pcol) end
 
   local right = z.x + z.w - 18
