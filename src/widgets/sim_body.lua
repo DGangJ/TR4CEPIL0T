@@ -14,14 +14,11 @@ local options = {
 }
 
 local AXIS_LABEL = { rud = "YAW", thr = "THR", ail = "ROLL", ele = "PITCH" }
-local GREEN = lcd.RGB(80, 220, 120)
 
 local function setup(widget, options)
   widget.options = options
   widget.n = TRAIL_N
-  local r, g, b = rgbOf(options.TrailCol or TRAIL_DEFAULT)
-  widget.shades = makeShades(TRAIL_N, r, g, b)
-  widget.headCol = HEAD                 -- the stick dot stays ice white; only the trail takes the colour
+  trailShades(widget, TRAIL_N)
   widget.hx, widget.hy = {}, {}
   widget.head, widget.count, widget.last = 0, 0, 0
   widget.t0 = widget.t0 or getTime()          -- session start
@@ -68,7 +65,6 @@ local function drawGrid(cx, cy, R, g)
   end
 end
 
-local CROSS = lcd.RGB(36, 44, 48)
 local function drawCross(cx, cy, R, g)
   local L = R * g
   lcd.drawLine(cx - L, cy, cx + L, cy, DOTTED, CROSS)
@@ -262,7 +258,7 @@ local function drawDrone(widget, cx, cy, size, g, top, bot)
   -- its centre and two axes (3 projections instead of 16)
   local spin = widget.spin
   for i, t in ipairs(TIPS) do
-    local col = (i <= 2) and ORANGE or VALUE
+    local col = (i <= 2) and VIVID or VALUE
     local ox, oy2 = proj(t[1], t[2], 0.1)
     -- ring axes: the centre axes scaled by this rotor's perspective (same look, 2 projections fewer per rotor)
     local q = PK / PK0 * ROT
@@ -292,7 +288,11 @@ local function refresh(widget, event, touchState)
   if event ~= nil then z = { x = 0, y = 0, w = LCD_W, h = LCD_H } end
   sample(widget)
   local o = widget.options
-  ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT
+  if themeSync(widget, o) then                         -- black or paper look, accent colour
+    trailShades(widget, TRAIL_N)
+    lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)    -- theme change: this frame only rebuilds the colours (CPU limit)
+    return
+  end
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, { Alerts = 1 })
   local compact = z.w < 400
@@ -323,7 +323,7 @@ local function refresh(widget, event, touchState)
   -- ---------- top
   local ty = z.y + 6
   local name = modelName()
-  local P = compact and { 0.36, 0.50, 0.70 } or { 0.40, 0.55, 0.75 }
+  local P = compact and { 0.36, 0.50, 0.70 } or { 0.40, 0.55, 0.73 }
   local maxW = math.floor(z.w * P[1]) - 24
   local mg = tg
   while mg > 2 and dotWidth(name, mg) > maxW do mg = mg - 1 end
@@ -346,10 +346,10 @@ local function refresh(widget, event, touchState)
     local chg = charging(tv)
     local col = txCol(pct, chg)
     local ptxt = string.format("%d", pct)
-    item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "USB CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
+    item(z.x + z.w - 12, ty, lh, chg and (compact and "CHG" or "CHG %") or (compact and "TX" or "RADIO %"), ptxt, tg, td, col, true,
          pct < 30 and not chg and blinkOff)
     if chg and (now % 100) < 70 then
-      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, ORANGE)
+      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, VIVID)
     end
   end
   local sepY = ty + lh + 3 + 5 * tg + 8
@@ -363,7 +363,7 @@ local function refresh(widget, event, touchState)
 
   local armTxt = armed and "ARMED" or "SAFE"
   lcd.drawText(z.x + 18, ly, "ARM", SMLSIZE + LABEL)
-  dotText(armTxt, z.x + 18, vy, bg, bd, armed and ORANGE or LABEL)   -- SAFE stays readable in sunlight (6.9:1)
+  dotText(armTxt, z.x + 18, vy, bg, bd, armed and VIVID or LABEL)   -- SAFE stays readable in sunlight (6.9:1)
 
   local pk = mmss(widget.pack / 100)
   local px = z.x + math.floor((z.w - dotWidth(pk, bg)) / 2)
@@ -372,6 +372,7 @@ local function refresh(widget, event, touchState)
   if widget.pack <= 3000 then pcol = AMBER end
   if widget.pack == 0 then pcol = RED end
   if widget.pack == 0 then alarmText(pk, px, vy, bg, bd, blinkOff)
+  elseif pcol == AMBER then warnText(pk, px, vy, bg, bd)
   else dotText(pk, px, vy, bg, bd, pcol) end
 
   local right = z.x + z.w - 18
@@ -379,7 +380,7 @@ local function refresh(widget, event, touchState)
   local kx = right - dotWidth(clk, bg)
   if z.w >= 400 then lcd.drawText(kx, ly, "TIME", SMLSIZE + LABEL) end   -- compact: the date alone
   local dte = dateText()
-  dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, ORANGE)
+  dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, VIVID)
   dotText(clk, kx, vy, bg, bd, VALUE)
 
 

@@ -159,8 +159,7 @@ def build_images(out, v):
     return im
 
 
-def build_theme(out, v, splash_im):
-    t = v["theme"]
+def build_theme(out, v, splash_im, t):
     W, H = v["screen"]
     d = os.path.join(out, "THEMES", t["dir"])
     os.makedirs(d, exist_ok=True)
@@ -172,7 +171,9 @@ def build_theme(out, v, splash_im):
         lines.append("  %-11s 0x%06X" % (k + ":", val))
     open(os.path.join(d, "theme.yml"), "w").write("\n".join(lines) + "\n")
     art = os.path.join(SRC, "art", "theme")
-    background(W, H).save(os.path.join(d, "background_%dx%d.png" % (W, H)))
+    # light themes: paper background; the widgets recognise SECONDARY3 and switch to ink on paper
+    light = t.get("light", False)
+    background(W, H, *(((238, 244, 245), (205, 215, 218)) if light else ())).save(os.path.join(d, "background_%dx%d.png" % (W, H)))
     shutil.copy(os.path.join(art, t["logo"]), os.path.join(d, "logo.png"))
     if t["shots"] == "mock":
         # screenshots rendered by running the built widgets in the EdgeTX mock (tools/edgetx_mock)
@@ -180,23 +181,23 @@ def build_theme(out, v, splash_im):
         import render as emock
         radio = {(480, 320): "tx15", (480, 272): "tx16s", (320, 240): "pa01", (800, 480): "tx16smk3"}[(W, H)]
         for i, wdir in ((1, v["widgets"]["trails_dir"]), (2, v["widgets"]["inputs_dir"])):
-            emock.run(out, wdir, radio, {"live": True, "gps": True, "fm": "ACRO"}, os.path.join(d, "screenshot%d.png" % i))
+            emock.run(out, wdir, radio, {"live": True, "gps": True, "fm": "ACRO", "light": light}, os.path.join(d, "screenshot%d.png" % i))
     else:
         for i in (1, 2):
             shutil.copy(os.path.join(art, "shot%d_%s.png" % (i, t["shots"])), os.path.join(d, "screenshot%d.png" % i))
     splash_im.save(os.path.join(d, "screenshot3.png"))
 
 
-def background(W, H):
-    """Theme background: black with a faint dot grid (2x2 dots every 12 px)."""
-    im = Image.new("RGB", (W, H), (0, 0, 0))
+def background(W, H, bg=(0, 0, 0), dot=(20, 25, 28)):
+    """Theme background: black (or paper) with a faint dot grid (2x2 dots every 12 px)."""
+    im = Image.new("RGB", (W, H), bg)
     px = im.load()
     for y in range(6, H, 12):
         for x in range(6, W, 12):
             for dx in (0, 1):
                 for dy in (0, 1):
                     if x + dx < W and y + dy < H:
-                        px[x + dx, y + dy] = (20, 25, 28)
+                        px[x + dx, y + dy] = dot
     return im
 
 
@@ -235,7 +236,8 @@ def build(name):
     shutil.rmtree(out, ignore_errors=True)
     build_widgets(out, v)
     im = build_images(out, v)
-    build_theme(out, v, im)
+    for t in [v["theme"]] + v.get("extra_themes", []):
+        build_theme(out, v, im, t)
     build_leds(out, v)
     build_sounds(out, v)
     build_readme(out, v)

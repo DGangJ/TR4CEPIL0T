@@ -23,7 +23,7 @@ local function refresh(widget, event, touchState)
   if full then z = { x = 0, y = 0, w = LCD_W, h = LCD_H } end
   TRACE.update(widget)
   local o = widget.options
-  ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT
+  themeSync(widget, o)                              -- black or paper look, accent colour
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, o)
   local sepY = drawTop(widget, z, o, blinkOff, g, lh)

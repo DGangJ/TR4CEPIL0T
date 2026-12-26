@@ -14,9 +14,7 @@ local function setup(widget, options)
   widget.options = options
   local n = math.floor(clamp(options.Trail or TRAIL_N, 6, 48))
   widget.n = n
-  local r, g, b = rgbOf(options.TrailCol or TRAIL_DEFAULT)
-  widget.shades = makeShades(n, r, g, b)
-  widget.headCol = HEAD                 -- the stick dot stays ice white; only the trail takes the colour
+  trailShades(widget, n)
   widget.hx, widget.hy = {}, {}
   widget.head, widget.count, widget.last = 0, 0, 0
   widget.mem = widget.mem or {}
@@ -56,7 +54,6 @@ local function drawGrid(cx, cy, R, g)
 end
 
 -- faint crosshair: dotted axes with ticks at the ends and halfway
-local CROSS = lcd.RGB(36, 44, 48)
 local function drawCross(cx, cy, R, g)
   local L = R * g
   lcd.drawLine(cx - L, cy, cx + L, cy, DOTTED, CROSS)
@@ -165,7 +162,8 @@ local function drawGps(widget, z, ly, vy, g, lh, live, lostNow, disarmed, compac
     -- design 2: satellites are a normal value (white, amber below 6), the accent stays for brand and tags
     local scol = ORANGE
     if DESIGN >= 2 then scol = ((sats or 0) < 6) and AMBER or VALUE end
-    dotText(n, x, vy, g, math.max(2, g - 1), scol)
+    if scol == AMBER then warnText(n, x, vy, g, math.max(2, g - 1))
+    else dotText(n, x, vy, g, math.max(2, g - 1), scol) end
     lcd.drawText(x + nw + 8, vy + 5 * g - lh, "SATS", SMLSIZE + LABEL)
   elseif not live and p.lat then
     coords(p.fromFile and "GPS  SAVED" or "GPS  LAST", LABEL, (DESIGN >= 2) and STALE or DIMVAL, p.lat, p.lon)
@@ -215,7 +213,7 @@ local function drawClock(widget, z, ly, vy, g, bd)
     local x = right - dotWidth(clk, g)
     lcd.drawText(x, ly, "TIME", SMLSIZE + LABEL)
     local dte = dateText()
-    dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, ORANGE)
+    dotText(dte, right - dotWidth(dte, 3), ly + 1, 3, 2, VIVID)
     dotText(clk, x, vy, g, bd, VALUE)
   else
     local t = (show == 1) and t1 or model.getTimer(1)
@@ -225,7 +223,7 @@ local function drawClock(widget, z, ly, vy, g, bd)
     local name = (t and t.name and t.name ~= "") and string.upper(t.name) or ((show == 1) and "FLIGHT" or "PACK")
     lcd.drawText(x, ly, name, SMLSIZE + LABEL)
     local tag = (show == 1) and "T1" or "T2"
-    dotText(tag, right - dotWidth(tag, 3), ly + 1, 3, 2, ORANGE)
+    dotText(tag, right - dotWidth(tag, 3), ly + 1, 3, 2, VIVID)
     dotText(txt, x, vy, g, bd, HEAD)
   end
 end
@@ -242,7 +240,7 @@ local function refresh(widget, event, touchState)
   sample(widget)
   if widget.gps == nil then gpsLoad(widget) end   -- last known GPS position from the SD card
   local o = widget.options
-  ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT   -- chosen accent colour
+  if themeSync(widget, o) then trailShades(widget, widget.n) end   -- black or paper look, accent colour
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, o)
 

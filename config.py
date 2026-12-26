@@ -25,6 +25,13 @@ def _hex(rgb):
 THEME_ORANGE = dict(PRIMARY1=0xAAC8D2, PRIMARY2=0xFFFFFF, PRIMARY3=0x5A6E78, SECONDARY1=0x101417,
                     SECONDARY2=0x1A2024, SECONDARY3=0x000000, FOCUS=_hex(ORANGE), EDIT=0xFF1400,
                     ACTIVE=0x2C5560, WARNING=0xFF3232, DISABLED=0x3C464C, QM_BG=0x0A0D0F, QM_FG=0xAAC8D2)
+# Light theme (ink on paper). SECONDARY3 is also the signal for the widgets (see themeSync in common.lua): the paper
+# colour must stay the same in both places.
+THEME_LIGHT = dict(PRIMARY1=0x1F2326, PRIMARY2=0xFFFFFF, PRIMARY3=0x4A575D, SECONDARY1=0x15181B,
+                   SECONDARY2=0xC3CED1, SECONDARY3=0xEEF4F5, FOCUS=0xC4411F, EDIT=0xC8102E,
+                   ACTIVE=0x9CCFD6, WARNING=0xC8102E, DISABLED=0x8A979C, QM_BG=0xEEF4F5, QM_FG=0x1F2326)
+LIGHT_THEME = dict(dir="TR4CEL", name="TR4CEPIL0T Light", info="Ink on paper dot-matrix, for bright sunlight",
+                   colors=THEME_LIGHT, logo="logo_tr4ce_light.png", shots="mock", light=True)
 THEME_RED = dict(THEME_ORANGE, FOCUS=0xFF1C28, EDIT=0xA01420, WARNING=0xFFD200)
 
 VARIANTS = {
@@ -113,6 +120,10 @@ VARIANTS["TR4CEPIL0T_TX15"]["radios"] = "RadioMaster TX15 / TX15 Max (optimised 
 
 GLOBAL_BUILD = ["TR4CEPIL0T_EdgeTX_%dx%d" % r for r in GLOBAL_RADIOS]
 DEFAULT_BUILD = ["TR4CEPIL0T_TX15"] + GLOBAL_BUILD
+
+# the light theme ships next to the black one in every default pack
+for _n in DEFAULT_BUILD:
+    VARIANTS[_n]["extra_themes"] = [LIGHT_THEME]
 
 # ---- optional local packs (not in git): local/config_local.py may add entries to VARIANTS and LOCAL_BUILD.
 # Used for private packs that are built with every update but never published.

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — light theme
+- New EdgeTX theme **TR4CEPIL0T Light** (ink on paper, for bright sunlight). The widgets follow the active theme:
+  with it they switch to the light palette, with any other theme they keep the black look.
+- On paper, amber warnings become solid blocks, custom accent / trail colours are darkened to stay readable, and the
+  TPTrace QR code always keeps black modules on a light background.
+- TPSim: the `USB CHG %` label no longer runs into `FLIGHTS` while the radio is charging.
+- Custom colours are decoded correctly whatever flags the EdgeTX version stores with them.
+
 ## v1.3.0 — TR4CE Sim
 - **TPSim** reworked: a pixel 3D quad in the middle follows the sticks (angle style: 78 degrees of roll and 90 of yaw,
   60 degree dive at full forward stick; option `Acro` for rate mode with free flips and rolls), with small stick

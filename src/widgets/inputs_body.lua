@@ -158,7 +158,7 @@ local function refresh(widget, event, touchState)
   local z = widget.zone
   if event ~= nil then z = { x = 0, y = 0, w = LCD_W, h = LCD_H } end
   local o = widget.options
-  ORANGE = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT   -- chosen accent colour
+  themeSync(widget, o)                              -- black or paper look, accent colour
   lcd.drawFilledRectangle(z.x, z.y, z.w, z.h, BG)
   local g, d, lh, blinkOff = frameSetup(z, o)
   if widget.scan then scanGyro(widget) end
@@ -175,7 +175,7 @@ local function refresh(widget, event, touchState)
   local x0 = z.x + 12
   local w0 = math.floor(z.w * 0.48) - 16
   local y = sepY + 8
-  local groups = { { "STICKS", widget.sticks, VALUE }, { "POTS", widget.pots, VALUE }, { "GYRO", widget.gyro, ORANGE } }
+  local groups = { { "STICKS", widget.sticks, VALUE }, { "POTS", widget.pots, VALUE }, { "GYRO", widget.gyro, VIVID } }
   for _, grp in ipairs(groups) do
     local list = grp[2]
     if #list > 0 and y <= yMax then
@@ -252,7 +252,8 @@ local function refresh(widget, event, touchState)
         if live and t[1] == "CELL" then col = battCol(v) end
       end
       lcd.drawText(tx, y, compact and t[4] or t[2], SMLSIZE + LABEL)
-      dotText(txt, tx, y + lh + 3, tg, td, col)
+      if col == AMBER then warnText(txt, tx, y + lh + 3, tg, td)
+      else dotText(txt, tx, y + lh + 3, tg, td, col) end
       if c == cols - 1 then y = y + rowH end
     end
   end

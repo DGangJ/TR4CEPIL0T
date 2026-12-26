@@ -21,6 +21,14 @@ local SEP      = lcd.RGB(35, 42, 46)
 local STALE    = lcd.RGB(100, 114, 120)  -- design 2: last known values after telemetry loss (4.2:1 on black)
 local SWTRACK  = lcd.RGB(60, 72, 78)     -- design 2: inactive switch positions (2.2:1, visible track)
 
+local ONALARM  = BG                      -- dots inside a red alarm block
+local CROSS    = lcd.RGB(36, 44, 48)     -- crosshair of the stick views
+local GREEN    = lcd.RGB(80, 220, 120)   -- RF off (TPSim)
+local LOSTLINE = lcd.RGB(130, 55, 35)    -- home to crash line (TPTrace)
+local WARNTXT  = AMBER                   -- warning colour for small text (AMBER itself only as a block on paper)
+local VIVID    = ORANGE                  -- accent for big dots and shapes (on paper: brighter than the text accent)
+local LIGHT    = false                   -- light palette in use (see themeSync)
+
 -- default trail colour (cyan) and conversion of an EdgeTX colour to R, G, B
 local TRAIL_DEFAULT = lcd.RGB(130, 200, 210)
 -- EdgeTX stores colours as RGB565 in the upper half of the value (bits 17-32)
@@ -34,6 +42,9 @@ local function rgbOf(c)
   local r5 = math.floor(math.floor(v / 2048) % 32 * 255 / 31 + 0.5)
   local g6 = math.floor(math.floor(v / 32) % 64 * 255 / 63 + 0.5)
   local b5 = math.floor(v % 32 * 255 / 31 + 0.5)
+  -- 24 bits or fewer = RGB888; anything above (or negative: 32-bit integers on the radio) carries RGB565 on top.
+  -- No comparison with the full value: its low 16 bits hold flags that differ between EdgeTX versions.
+  if c < 0 or c >= 16777216 then return r5, g6, b5 end
   if v ~= 0 and lcd.RGB(r5, g6, b5) == c then return r5, g6, b5 end
   if lcd.RGB(r8, g8, b8) == c then return r8, g8, b8 end
   if c < 16777216 or v < 256 then return r8, g8, b8 end
@@ -44,12 +55,89 @@ end
 local function makeShades(n, r, g, b)
   r, g, b = r or 130, g or 200, b or 210
   local t = {}
+  if LIGHT then                          -- fades into the paper; linear, so the tail stays visible in sunlight
+    for i = 1, n do
+      local k = 1 - (i - 1) / math.max(1, n - 1)
+      t[i] = lcd.RGB(math.floor(211 + (r - 211) * k), math.floor(222 + (g - 222) * k), math.floor(225 + (b - 225) * k))
+    end
+    return t
+  end
   for i = 1, n do
     local k = 1 - (i - 1) / math.max(1, n - 1)
     k = k * k
     t[i] = lcd.RGB(math.floor(14 + (r - 14) * k), math.floor(16 + (g - 16) * k), math.floor(18 + (b - 18) * k))
   end
   return t
+end
+
+-- ---------------------------------------------------------------- light palette
+-- The widgets follow the EdgeTX theme: when its page background (SECONDARY3) is exactly the paper colour of the
+-- "TR4CEPIL0T Light" theme they switch to ink on paper; with any other theme they keep the black look.
+local PAPER = lcd.RGB(238, 244, 245)
+local DARKPAL = { BG, AMBER, RED, LABEL, VALUE, DIMVAL, HEAD, CENTER, GRID, SEP, STALE, SWTRACK, CROSS, GREEN, LOSTLINE, BG }
+local LIGHTPAL = nil
+local function setPalette(light)
+  if light and not LIGHTPAL then
+    local c = lcd.RGB
+    LIGHTPAL = { PAPER, c(138, 82, 0), c(200, 16, 46), c(74, 87, 93), c(31, 35, 38), c(138, 151, 156), c(11, 12, 14),
+                 c(138, 151, 156), c(195, 206, 209), c(147, 160, 165), c(95, 109, 115), c(159, 172, 177),
+                 c(178, 190, 194), c(11, 107, 51), c(201, 138, 120), c(255, 255, 255) }
+  end
+  LIGHT = light
+  local p = light and LIGHTPAL or DARKPAL
+  BG, WARNTXT, RED, LABEL, VALUE, DIMVAL, HEAD, CENTER = p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]
+  GRID, SEP, STALE, SWTRACK, CROSS, GREEN, LOSTLINE, ONALARM = p[9], p[10], p[11], p[12], p[13], p[14], p[15], p[16]
+end
+
+-- true when the active theme is the light one (lcd.getColor returns RGB565 in the high 16 bits, like lcd.RGB)
+local function themeLight()
+  if not (lcd.getColor and COLOR_THEME_SECONDARY3) then return false end
+  local c = lcd.getColor(COLOR_THEME_SECONDARY3)
+  if type(c) ~= "number" then return false end
+  return math.floor(c / 65536) % 65536 == math.floor(PAPER / 65536) % 65536 or c == 0xEEF4F5
+end
+
+-- r, g, b darkened (same hue) until its luminance is under maxL: 0.158 = 4.5:1 on the paper (text, default),
+-- 0.263 = 3:1 (big dots and shapes). Dark colours come back unchanged.
+local function inkRGB(r, g, b, maxL)
+  maxL = maxL or 0.158
+  local function lum(v) v = v / 255; return (v <= 0.03928) and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+  local k = 1
+  while k > 0.1 and 0.2126 * lum(r * k) + 0.7152 * lum(g * k) + 0.0722 * lum(b * k) > maxL do k = k - 0.03 end
+  return math.floor(r * k), math.floor(g * k), math.floor(b * k)
+end
+
+-- call at the start of refresh(): follows the theme and sets the accent (its ink version on paper).
+-- Returns true when the palette differs from the one this widget last used (cached trail shades must be rebuilt).
+local INK_SRC, INK, INK_BIG = nil, nil, nil
+local function themeSync(widget, o)
+  local light = themeLight()
+  if light ~= LIGHT then setPalette(light) end
+  local acc = (type(o.Accent) == "number") and o.Accent or ACCENT_DEFAULT
+  if light then
+    if INK_SRC ~= acc then
+      local r, g, b = rgbOf(acc)
+      INK_SRC, INK, INK_BIG = acc, lcd.RGB(inkRGB(r, g, b)), lcd.RGB(inkRGB(r, g, b, 0.263))
+    end
+    ORANGE, VIVID = INK, INK_BIG
+  else
+    ORANGE, VIVID = acc, acc
+  end
+  local changed = widget.light ~= light
+  widget.light = light
+  return changed
+end
+
+-- stick trail shades for the current palette
+local function trailShades(widget, n)
+  local r, g, b = rgbOf(widget.options.TrailCol or TRAIL_DEFAULT)
+  if LIGHT then
+    if r > 120 and r < 140 and g > 190 and g < 210 and b > 200 and b < 220 then r, g, b = 14, 100, 116   -- default cyan: its own ink
+    else r, g, b = inkRGB(r, g, b) end
+  end
+  widget.shades = makeShades(n, r, g, b)
+  widget.light = LIGHT
+  widget.headCol = HEAD                 -- the stick dot never takes the trail colour
 end
 
 -- ---------------------------------------------------------------- 3x5 dot-matrix font
@@ -279,7 +367,15 @@ local function alarmText(s, x, y, g, d, blinkOff)
   if blinkOff then dotText(s, x, y, g, d, RED); return end
   local p = math.max(2, g - 1)
   lcd.drawFilledRectangle(x - p, y - p, dotWidth(s, g) + 2 * p, 5 * g + 2 * p, RED)
-  dotText(s, x, y, g, g, BG)          -- solid strokes: black dots read badly on red at this size
+  dotText(s, x, y, g, g, ONALARM)     -- solid strokes: thin dots read badly on red at this size
+end
+
+-- warning value. Black: amber dots. Paper: amber dots are unreadable (1.6:1), so a solid amber block with ink digits.
+local function warnText(s, x, y, g, d)
+  if not LIGHT then dotText(s, x, y, g, d, AMBER); return end
+  local p = math.max(2, g - 1)
+  lcd.drawFilledRectangle(x - p, y - p, dotWidth(s, g) + 2 * p, 5 * g + 2 * p, AMBER)
+  dotText(s, x, y, g, g, HEAD)
 end
 
 -- label + dot value; right = right-align at x. blinkOff = do not draw the value
@@ -290,6 +386,7 @@ local function item(x, y, lh, label, val, g, d, col, right, blinkOff)
   if right then vx, lx = x - w, x - lw end
   lcd.drawText(lx, y, label, SMLSIZE + LABEL)
   if col == RED then alarmText(val, vx, y + lh + 3, g, d, blinkOff)
+  elseif col == AMBER then warnText(val, vx, y + lh + 3, g, d)
   elseif not blinkOff then dotText(val, vx, y + lh + 3, g, d, col) end
 end
 
@@ -375,7 +472,7 @@ local function drawTop(widget, z, o, blinkOff, g, lh)
          pct < 30 and not chg and blinkOff)
     -- pulsing accent bolt to the left of the percentage
     if chg and (getTime() % 100) < 70 then
-      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, ORANGE)
+      dotText("#", z.x + z.w - 12 - dotWidth(ptxt, tg) - 5 * tg, ty + lh + 3, tg, td, VIVID)
     end
   end
 

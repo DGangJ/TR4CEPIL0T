@@ -9,7 +9,10 @@ COLOR, BOOL, VALUE, SOURCE, SWITCH, STRING = 1, 2, 3, 4, 5, 6
 EVT_VIRTUAL_ENTER, EVT_TOUCH_TAP = 100, 101
 local OPS = {}
 local function col(f) return (f >> 16) & 0xFFFF end
+COLOR_THEME_SECONDARY3 = 6
 lcd = {
+  -- active theme: S.light = "TR4CEPIL0T Light" (page background #EEF4F5), otherwise a black page (flag bit 15 set, as on the radio)
+  getColor = function() return S.light and (rgb565(238, 244, 245) << 16 | 0x8000) or 0x8000 end,
   RGB = function(r, g, b) return rgb565(r, g, b) << 16 end,
   drawFilledRectangle = function(x, y, w, h, f) OPS[#OPS + 1] = string.format("R %d %d %d %d %d", x, y, w, h, col(f or 0)) end,
   drawRectangle = function(x, y, w, h, f) OPS[#OPS + 1] = string.format("B %d %d %d %d %d", x, y, w, h, col(f or 0)) end,
