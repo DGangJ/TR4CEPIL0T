@@ -232,17 +232,18 @@ These ones are **not publicly available yet**. If you'd like to try one, get in 
 
 <table>
 <tr>
-<td align="center" width="33%"><img src="docs/showcase/tr4ce_blip.gif" width="260" alt="TR4CE Blip"></td>
-<td align="center" width="33%"><img src="docs/showcase/tr4ce_windows.gif" width="260" alt="TR4CE Windows"></td>
+<td align="center" width="33%"><img src="docs/showcase/tr4cenotes.webp" width="260" alt="TR4CENotes"></td>
+<td align="center" width="33%"><img src="docs/showcase/tr4ce_windows.webp" width="260" alt="TR4CE Windows"></td>
 <td align="center" width="33%"><img src="docs/showcase/tr4cewatch.gif" width="260" alt="TR4CEWatch"></td>
 </tr>
 <tr>
-<td valign="top"><b>TR4CE Blip</b><br>A dot-matrix desk buddy for Windows, with an Android app and widgets: notes, to-do and Google Calendar,
-reminders in speech bubbles, tricks on right-click and a pixel drone. <a href="https://dgangj.github.io/TR4CEPIL0T/blip/">Project page</a></td>
+<td valign="top"><b>TR4CENotes</b><br>Notes, to-dos and Google Calendar at the edge of your Windows desktop, with an Android app and widgets.
+Blip, the little robot who lives in it, taps you on the shoulder when something is due. <a href="https://dgangj.github.io/blip/">Project page</a></td>
 <td valign="top"><b>TR4CE Windows</b><br>A dot-matrix theme for Windows 11: Dark, Ice and Hybrid modes, TR4CEMeters
-(Rainmeter skins for time, weather and FPV), flat icons, animated cursors and 4K wallpapers with phone sizes.</td>
+(Rainmeter skins for time, weather, music and FPV), flat icons, animated cursors, and 4K, phone and live wallpapers.
+<a href="https://dgangj.github.io/windows/">Project page</a></td>
 <td valign="top"><b>TR4CEWatch</b><br>Digital and analog watchfaces for the Amazfit Balance, with accent colours and a seconds trail,
-plus the TR4CEPil0t app: "can I fly?" verdict per drone, wind forecast and pack timer.</td>
+plus the TR4CEPil0t app: "can I fly?" verdict per drone, wind forecast and pack timer. <a href="https://dgangj.github.io/watch/">Project page</a></td>
 </tr>
 </table>
 
@@ -256,8 +257,12 @@ plus the TR4CEPil0t app: "can I fly?" verdict per drone, wind forecast and pack 
 </details>
 
 <details>
-<summary>TR4CE Blip on PC and Android</summary>
-<p align="center"><img src="docs/showcase/tr4ce_blip_pc_android.gif" width="300" alt="TR4CE Blip on PC and Android"></p>
+<summary>TR4CENotes: day card, panel and edges</summary>
+<p align="center">
+<img src="docs/showcase/tr4cenotes_card.png" width="600" alt="TR4CENotes day card at the edge of the screen"><br>
+<img src="docs/showcase/tr4cenotes_panel.png" width="600" alt="TR4CENotes panel with a task typed in plain language"><br>
+<img src="docs/showcase/tr4cenotes_edges.png" width="600" alt="TR4CENotes on the top, left and right edges, dark and light">
+</p>
 </details>
 
 ## Building from source
