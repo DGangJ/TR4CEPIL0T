@@ -54,7 +54,7 @@ SET UP
   sliders off, widget {trails} (page 1). Add a second screen with {inputs} (page 2).
 {trace}- Simulator model: a screen with {sim}.
 - Widget options (colours, stick mode, alerts): long press the widget > Widget settings.
-{leds}- Sounds: Special Functions > Play Track (SOUNDS/pt; move them to SOUNDS/en for an
+{tools}{leds}- Sounds: Special Functions > Play Track (SOUNDS/pt; move them to SOUNDS/en for an
   English voice pack).
 - Alternative splash screens: IMAGES/SPLASH (copy one over IMAGES/splash.png).
 
@@ -62,7 +62,10 @@ Use at your own risk. Always check the radio before flying.
 Not affiliated with RadioMaster or EdgeTX.
 
 """.format(kind="Global EdgeTX pack" if v.get("global_pack") else "dedicated pack",
-           folders=", ".join(f for f in ("WIDGETS", "IMAGES", "SCRIPTS", "THEMES", "SOUNDS") if f != "SCRIPTS" or v.get("leds")),
+           folders=", ".join(f for f in ("WIDGETS", "IMAGES", "SCRIPTS", "THEMES", "SOUNDS") if f != "SCRIPTS" or v.get("leds") or v.get("tools")),
+           tools=("- TR4CE Locator (find a lost drone by its ELRS signal): SYS > Tools > TR4CE Locator.\n"
+                  "  Set ELRS to a low fixed power (10-25 mW) while searching, and restore it before flying.\n")
+                 if any(k == "locator" for k, _ in v.get("tools", ())) else "",
            leds="- LED effects: Special Functions > RGB leds > choose a script (e.g. iOrbit, iStick).\n" if v.get("leds") else "",
            radios=v.get("radios", ""), sw=v["screen"][0], sh=v["screen"][1], ver=VERSION, brand=v["brand"], theme=v["theme"]["name"], trails=w["trails"],
            inputs=w["inputs"], sim=w.get("sim") or "-",
@@ -129,7 +132,7 @@ def build_widgets(out, v):
         assert src, "tool source not found: " + key
         tb2 = open(src[0]).read()
         hdr = ('local toolName = "TNS|%s|TNE"\n-- %s  (/SCRIPTS/TOOLS/%s.lua)  -  %s\n' % (title, title, title, v["brand"])) + credits("-- ") + (
-               "-- Full-screen radio tool for EdgeTX 2.11+ colour radios (designed on 480x320).\n\n")
+               "-- Full-screen radio tool for EdgeTX 2.11+ colour radios (480x320, 480x272, 320x240, 800x480).\n\n")
         d = os.path.join(out, "SCRIPTS", "TOOLS")
         os.makedirs(d, exist_ok=True)
         open(os.path.join(d, title + ".lua"), "w").write(hdr + c + tb2)
