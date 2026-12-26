@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased — light theme (in test)
+## Unreleased — light theme
 - New EdgeTX theme **TR4CEPIL0T Light** (ink on paper, for bright sunlight). The widgets follow the active theme:
-  with it they switch to the light palette, with any other theme they keep the black look, draw call for draw call.
+  with it they switch to the light palette, with any other theme they keep the black look.
 - On paper, amber warnings become solid blocks, custom accent / trail colours are darkened to stay readable, and the
   TPTrace QR code always keeps black modules on a light background.
 - TPSim: the `USB CHG %` label no longer runs into `FLIGHTS` while the radio is charging.
