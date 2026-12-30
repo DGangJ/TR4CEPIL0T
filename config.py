@@ -6,7 +6,7 @@ The other variants are kept for reference and can still be built by name.
 To add a variant, copy one entry and adjust it; build_all.py does the rest.
 """
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ETHOS_VERSION = "1.2.0"   # FrSky Ethos pack (beta until tested on an X18RS)
 KOFI_URL = "https://ko-fi.com/tr4cepil0t"
 REPO_URL = "https://github.com/DGangJ/TR4CEPIL0T"   # shown in the pack README.txt and Lua headers
@@ -121,9 +121,9 @@ VARIANTS["TR4CEPIL0T_TX15"]["radios"] = "RadioMaster TX15 / TX15 Max (optimised 
 GLOBAL_BUILD = ["TR4CEPIL0T_EdgeTX_%dx%d" % r for r in GLOBAL_RADIOS]
 DEFAULT_BUILD = ["TR4CEPIL0T_TX15"] + GLOBAL_BUILD
 
-# the light theme ships next to the black one in every default pack
+# radio tools (SYS > Tools) shipped in every default pack: (source key in src/tools, title on the radio)
 for _n in DEFAULT_BUILD:
-    VARIANTS[_n]["extra_themes"] = [LIGHT_THEME]
+    VARIANTS[_n]["tools"] = [("locator", "TR4CE Locator")]
 
 # ---- optional local packs (not in git): local/config_local.py may add entries to VARIANTS and LOCAL_BUILD.
 # Used for private packs that are built with every update but never published.

@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased — light theme
-- New EdgeTX theme **TR4CEPIL0T Light** (ink on paper, for bright sunlight). The widgets follow the active theme:
-  with it they switch to the light palette, with any other theme they keep the black look.
-- On paper, amber warnings become solid blocks, custom accent / trail colours are darkened to stay readable, and the
-  TPTrace QR code always keeps black modules on a light background.
-- TPSim: the `USB CHG %` label no longer runs into `FLIGHTS` while the radio is charging.
+## v1.4.0 — TR4CE Locator
+- New radio tool **TR4CE Locator** (SYS > Tools): finds a lost quad by the strength of its ELRS signal, no GPS needed.
+  Shows the signal on a fan in front of you, the trend over 3 s (`CLOSER` / `AWAY`), the peak of the search, LQ, RSSI
+  and SNR, with beeps that get faster and higher as you get closer. ENTER resets the peak.
+- With a weak signal (under 45 %) the quad only lights up when the sweep reaches it, on alternating sides: a reminder
+  that the reading is uncertain. RSSI has no direction.
+- The tool is in all five EdgeTX packs, with a layout for each screen size (480x320, 480x272, 320x240, 800x480).
+- TPSim: the `USB CHG %` label no longer runs into `FLIGHTS` while the radio is charging (it now reads `CHG %`).
 - Custom colours are decoded correctly whatever flags the EdgeTX version stores with them.
 
 ## v1.3.0 — TR4CE Sim

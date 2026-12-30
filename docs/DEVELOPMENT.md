@@ -26,6 +26,7 @@ images with `boot_image` / `shutdown_image`, callables `(W, H, variant) -> PIL i
 build_all.py          builds dist/<variant>/ and dist/<variant>.zip for every variant
 config.py             the packs: names, colours, splash text, LED colour, theme, sound prefix
 src/widgets/          Lua sources: common.lua (shared) + trails_body.lua + inputs_body.lua + sim_body.lua
+src/tools/            radio tools (SYS > Tools): <key>_body.lua, listed per variant in config.py (`tools`)
 src/leds/leds.py      LED effect generator (TX15 ring geometry, colour variants, PA01 mode)
 src/art/splash.py     splash/shutdown renderer (dot-matrix fonts)
 src/art/logo.py       TR4CEPIL0T logo renderer

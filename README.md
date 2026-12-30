@@ -14,7 +14,15 @@ TR4CEPIL0T turns the radio screen into a black, dot-matrix cockpit. Its signatur
 both gimbals**, surrounded by the telemetry that matters while flying: link quality, RSSI, drone and radio
 battery, flight mode, GPS and timers.
 
-**New in v1.2: TR4CE Finder.** A TRACE page draws the GPS track of your last flights and, when the link drops
+**New in v1.4: TR4CE Locator.** A radio tool that helps you find a lost quad by the strength of its **ELRS signal**,
+with no GPS needed: walk where it says `CLOSER`.
+
+<p align="center">
+<img src="docs/images/locator.png" width="400" alt="TR4CE Locator - getting closer">
+<img src="docs/images/locator_lost.png" width="400" alt="TR4CE Locator - no signal">
+</p>
+
+**TR4CE Finder.** A TRACE page draws the GPS track of your last flights and, when the link drops
 while armed, turns into a **crash finder**: distance and direction from home, the last coordinates and a
 **QR code** that opens the spot in Google Maps on your phone.
 
@@ -27,8 +35,9 @@ while armed, turns into a **crash finder**: distance and direction from home, th
 
 - **TPTrails** — page 1: gimbal trails, telemetry top bar, flight mode, GPS (with last known position), time, date and timers.
 - **TPInputs** — page 2: sticks, pots, gyro, switches and extra telemetry.
-- **TPTrace** — page 3 (new in v1.2): GPS track of the last 3 flights, flight summary and crash finder with a QR code.
-- **TPSim** — a page for a simulator model: RF state, session time, flights, virtual pack timer.
+- **TPTrace** — page 3: GPS track of the last 3 flights, flight summary and crash finder with a QR code.
+- **TPSim** — a page for a simulator model: a pixel quad that follows your sticks, RF state, session time, flights, virtual pack timer.
+- **TR4CE Locator** — radio tool (new in v1.4): finds a lost quad by its ELRS signal, without GPS.
 - **Theme** matching the widgets, **boot and shutdown splash** (plus alternative splashes).
 - **LED ring effects** for the gimbal rings (TX15 pack only: 10 effects, 9 of them in 10 colours).
 - **TRON-style sound effects** for arming, flight modes, battery and link alerts.
@@ -71,7 +80,7 @@ switch has.
 
 1. Download the pack for your radio from the [latest release](https://github.com/DGangJ/TR4CEPIL0T/releases/latest).
 2. Back up your SD card.
-3. Unzip and copy the folders (`WIDGETS`, `IMAGES`, `THEMES`, `SOUNDS`, and `SCRIPTS` in the TX15 pack) to the
+3. Unzip and copy the folders (`WIDGETS`, `IMAGES`, `THEMES`, `SOUNDS` and `SCRIPTS`) to the
    **root of the SD card**, merging with the existing folders. Restart the radio.
 
 ## Set up
@@ -144,10 +153,23 @@ Needs a GPS on the drone and Betaflight/INAV telemetry (`GPS` and `FM` sensors; 
 ### Simulator page (`TPSim`)
 For a dedicated "Sim Mode" model (no telemetry or GPS needed).
 - Top: model name, RF state (`OFF` green / `ON` blinking red as a warning), session time, flights (arm count), radio battery.
-- Middle: gimbal trails with the value of each axis (YAW, THR, ROLL, PITCH in %).
+- Middle: a pixel 3D quad that follows the sticks, with small stick trails and the value of each axis.
 - Bottom: arm state (`ARMED` / `SAFE`), virtual pack timer (counts down only while armed, resets on each new arm,
   turns amber at 30 s and blinks red at 0 with tones), date and time.
-- Options: `Accent`, `TrailCol`, `StickMode`, `ArmSw` (switch position; default SA > 0), `PackTime` (minutes).
+- Options: `Accent`, `TrailCol`, `StickMode`, `ArmSw` (switch position; default SA > 0), `PackTime` (minutes), `Acro`
+  (the sticks set rotation rates, for free flips and rolls).
+
+### Radio tool: TR4CE Locator
+Open it from **SYS > Tools > TR4CE Locator**. It only needs the quad powered and sending ELRS telemetry
+(`1RSS` / `2RSS`, `RQly`, `RSNR`).
+- **Before searching**, set ELRS to a low fixed power (10-25 mW, dynamic power off), because high power saturates the
+  reading up close. **Restore your normal power before flying.**
+- The fan is what is in front of you and `YOU` is at the bottom. The stronger the signal, the closer the quad gets to you.
+- `TREND` compares the signal with 3 s ago: `CLOSER`, `AWAY` or `HOLD`. The arc marked `PEAK` is the best signal of
+  this search (ENTER resets it). The beeps get faster and higher as the signal gets stronger.
+- With a weak signal (under 45 %) the quad flashes on alternating sides. That only means the reading is uncertain:
+  signal strength has **no direction**, so turn slowly, walk, and follow the trend.
+- `NO SIGNAL` shows the last reading and how long ago it was. Walk back to where the peak was and turn slowly.
 
 ### Alerts and colours
 - LQ < 70 warning, < 50 critical. RSSI < -95 dBm warning, < -105 critical. Cell < 3.5 V warning, < 3.3 V critical.
